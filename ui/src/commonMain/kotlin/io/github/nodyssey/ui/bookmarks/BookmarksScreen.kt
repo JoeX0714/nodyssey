@@ -62,6 +62,8 @@ import io.github.nodyssey.data.OfflineSettings
 import io.github.nodyssey.data.OfflineState
 import io.github.nodyssey.data.OfflineUsage
 import io.github.nodyssey.ui.account.formatBytes
+import io.github.nodyssey.ui.common.PageStage
+import io.github.nodyssey.ui.common.PageStageTransition
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
@@ -427,21 +429,28 @@ private fun BookmarkList(
             onLoadMore()
         }
     }
-    when {
-        state.isLoading -> LoadingState(modifier)
-
-        state.error != null && state.entries.isEmpty() ->
+    val stage = when {
+        state.isLoading -> PageStage.SKELETON
+        state.error != null && state.entries.isEmpty() -> PageStage.ERROR
+        visible.isEmpty() -> PageStage.EMPTY
+        else -> PageStage.CONTENT
+    }
+    PageStageTransition(
+        stage = stage,
+        error = state.error,
+        loading = { LoadingState(modifier) },
+        failure = { error ->
             SiteErrorState(
-                error = state.error,
+                error = error,
                 onRetry = onRetry,
-                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webPageUrl)) },
+                onOpenBrowser = { onOpenBrowser(error.webViewUrl(webPageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
                 readablePageUrl = webPageUrl,
                 modifier = modifier,
             )
-
-        visible.isEmpty() ->
+        },
+        empty = {
             StatusView(
                 icon = PlazaIcons.Bookmark,
                 shape = StatusShapes.Empty,
@@ -451,61 +460,61 @@ private fun BookmarkList(
                 description = stringResource(state.emptyBodyRes),
                 modifier = modifier,
             )
+        },
+    ) {
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            state = listState,
+            flingBehavior = rememberReadingFlingBehavior(),
+            // Room under the last row for whichever thing is floating over it. Both are about
+            // the same height, so one number covers the list in either mode.
+            contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = FLOATING_CLEARANCE),
+        ) {
+            // Keep a reader at the top when the fresh first page puts new bookmarks above the cached head.
+            // Further down, anchor to the thread being read.
+            itemsIndexed(visible, key = { index, entry -> if (index == 0) "head" else entry.postId }) { index, entry ->
+                BookmarkRow(
+                    entry = entry,
+                    offlineAvailable = state.offlineAvailable,
+                    selected = state.selection?.contains(entry.postId),
+                    first = index == 0,
+                    last = index == visible.lastIndex,
+                    onClick = {
+                        if (state.inSelection) onToggleSelection(entry.postId) else onPostClick(entry.postId)
+                    },
+                    onLongClick = {
+                        if (state.inSelection) onToggleSelection(entry.postId) else onStartSelection(entry.postId)
+                    },
+                    onOfflineAction = { onRowOfflineAction(entry) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+            if (footerKey != null) {
+                item(key = footerKey) {
+                    when {
+                        state.appendError != null -> BookmarkLoadError(
+                            error = state.appendError,
+                            message = state.appendError.shortMessage(),
+                            onRetry = onLoadMore,
+                            onSignIn = onSignIn,
+                            onVerify = onVerify,
+                            onOpenBrowser = onOpenBrowser,
+                            webPageUrl = webPageUrl,
+                        )
 
-        else ->
-            LazyColumn(
-                modifier = modifier.fillMaxSize(),
-                state = listState,
-                flingBehavior = rememberReadingFlingBehavior(),
-                // Room under the last row for whichever thing is floating over it. Both are about
-                // the same height, so one number covers the list in either mode.
-                contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = FLOATING_CLEARANCE),
-            ) {
-                // Keep a reader at the top when the fresh first page puts new bookmarks above the cached head.
-                // Further down, anchor to the thread being read.
-                itemsIndexed(visible, key = { index, entry -> if (index == 0) "head" else entry.postId }) { index, entry ->
-                    BookmarkRow(
-                        entry = entry,
-                        offlineAvailable = state.offlineAvailable,
-                        selected = state.selection?.contains(entry.postId),
-                        first = index == 0,
-                        last = index == visible.lastIndex,
-                        onClick = {
-                            if (state.inSelection) onToggleSelection(entry.postId) else onPostClick(entry.postId)
-                        },
-                        onLongClick = {
-                            if (state.inSelection) onToggleSelection(entry.postId) else onStartSelection(entry.postId)
-                        },
-                        onOfflineAction = { onRowOfflineAction(entry) },
-                        modifier = Modifier.animateItem(),
-                    )
-                }
-                if (footerKey != null) {
-                    item(key = footerKey) {
-                        when {
-                            state.appendError != null -> BookmarkLoadError(
-                                error = state.appendError,
-                                message = state.appendError.shortMessage(),
-                                onRetry = onLoadMore,
-                                onSignIn = onSignIn,
-                                onVerify = onVerify,
-                                onOpenBrowser = onOpenBrowser,
-                                webPageUrl = webPageUrl,
-                            )
+                        state.isAppending -> AppendSpinner()
 
-                            state.isAppending -> AppendSpinner()
-
-                            !listState.canScrollBackward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = onLoadMore, enabled = !state.isSyncing) {
-                                    Text(stringResource(Res.string.bookmarks_load_more))
-                                }
+                        !listState.canScrollBackward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = onLoadMore, enabled = !state.isSyncing) {
+                                Text(stringResource(Res.string.bookmarks_load_more))
                             }
-
-                            else -> Spacer(Modifier.height(1.dp))
                         }
+
+                        else -> Spacer(Modifier.height(1.dp))
                     }
                 }
             }
+        }
     }
 }
 

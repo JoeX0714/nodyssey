@@ -96,6 +96,8 @@ import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.SearchHistoryEntry
 import io.github.nodyssey.model.SearchTarget
+import io.github.nodyssey.ui.common.PageStage
+import io.github.nodyssey.ui.common.PageStageTransition
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.FeedSortOrder
@@ -775,41 +777,44 @@ private fun SearchResults(
     }
 
     if (target == SearchTarget.USERS) {
-        when (val loadState = state.userLoadState) {
-            SearchLoadState.Idle,
-            SearchLoadState.Loading,
-            -> LoadingState()
-
-            is SearchLoadState.Error -> {
+        val load = state.userLoadState
+        val stage = when (load) {
+            SearchLoadState.Idle, SearchLoadState.Loading -> PageStage.SKELETON
+            is SearchLoadState.Error -> PageStage.ERROR
+            SearchLoadState.Success -> if (state.userResults.isEmpty()) PageStage.EMPTY else PageStage.CONTENT
+        }
+        val userListState = if (stage == PageStage.CONTENT) rememberLazyListState() else null
+        PageStageTransition(
+            stage = stage,
+            error = (load as? SearchLoadState.Error)?.error,
+            loading = { LoadingState() },
+            empty = { Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) } },
+            failure = { error ->
                 val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.userSearchPath(state.submittedQuery.orEmpty())
                 SiteErrorState(
-                    error = loadState.error,
+                    error = error,
                     onRetry = onRetry,
                     onOpenBrowser = { onOpenBrowser(searchUrl) },
                     onSignIn = onSignIn,
                     onVerify = onVerify,
                     readablePageUrl = searchUrl,
                 )
-            }
-
-            SearchLoadState.Success -> {
-                if (state.userResults.isEmpty()) {
-                    Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
-                } else {
-                    // One item holding the whole group: see [UserResultGroup] for why one card.
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        flingBehavior = rememberReadingFlingBehavior(),
-                        contentPadding = PaddingValues(horizontal = LayerPageGutter, vertical = Spacing.md),
-                    ) {
-                        item("users") {
-                            UserResultGroup(
-                                users = state.userResults,
-                                highlight = state.submittedQuery,
-                                onUserClick = onUserClick,
-                            )
-                        }
-                    }
+            },
+        ) {
+            // One item holding the whole group: see [UserResultGroup] for why one card.
+            if (userListState == null) return@PageStageTransition
+            LazyColumn(
+                state = userListState,
+                modifier = Modifier.fillMaxSize(),
+                flingBehavior = rememberReadingFlingBehavior(),
+                contentPadding = PaddingValues(horizontal = LayerPageGutter, vertical = Spacing.md),
+            ) {
+                item("users") {
+                    UserResultGroup(
+                        users = state.userResults,
+                        highlight = state.submittedQuery,
+                        onUserClick = onUserClick,
+                    )
                 }
             }
         }
@@ -818,26 +823,37 @@ private fun SearchResults(
 
     // Not searched yet for this query: the page was swiped into view from 用户 and its search goes
     // out once the swipe settles. What the pager holds until then is an older answer or none.
-    if (state.postResultsQuery != state.submittedQuery) return LoadingState()
-    val posts = postResults ?: return LoadingState()
+    val posts = postResults.takeIf { state.postResultsQuery == state.submittedQuery }
     // Keep listState and the refresh-to-top coordinator above the load-state branch so a pull-to-
     // refresh transitioning through `LoadState.Loading` never disposes either one, while still
     // using `rememberLazyListState()` so leaving for a thread and returning restores reading position.
-    val listState =
-        key(state.submittedQuery, state.selectedBoard, state.sort.name) {
-            rememberLazyListState()
-        }
-    val refreshPosts =
+    val listState = if (posts != null) {
+        key(state.submittedQuery, state.selectedBoard, state.sort.name) { rememberLazyListState() }
+    } else {
+        null
+    }
+    val refreshPosts = if (posts != null && listState != null) {
         rememberPagingRefreshScrollToTop(
             posts = posts,
             listState = listState,
             itemKey = { it.summary.postId },
         )
-    val refresh = posts.loadState.refresh
-    when {
-        refresh is LoadState.Loading && posts.itemCount == 0 -> LoadingState()
-
-        refresh is LoadState.Error -> {
+    } else {
+        null
+    }
+    val refresh = posts?.loadState?.refresh
+    val stage = when {
+        posts == null || (refresh is LoadState.Loading && posts.itemCount == 0) -> PageStage.SKELETON
+        refresh is LoadState.Error -> PageStage.ERROR
+        refresh is LoadState.NotLoading && posts.itemCount == 0 -> PageStage.EMPTY
+        else -> PageStage.CONTENT
+    }
+    PageStageTransition(
+        stage = stage,
+        error = (refresh as? LoadState.Error)?.error?.toSiteError(),
+        loading = { LoadingState() },
+        empty = { Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) } },
+        failure = { error ->
             val searchUrl =
                 NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
                     query = state.submittedQuery.orEmpty(),
@@ -845,19 +861,16 @@ private fun SearchResults(
                     sort = state.sort,
                 )
             SiteErrorState(
-                error = refresh.error.toSiteError(),
-                onRetry = posts::retry,
+                error = error,
+                onRetry = { posts?.retry() },
                 onOpenBrowser = { onOpenBrowser(searchUrl) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
                 readablePageUrl = searchUrl,
             )
-        }
-
-        refresh is LoadState.NotLoading && posts.itemCount == 0 ->
-            Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
-
-        else ->
+        },
+    ) {
+        if (posts != null && listState != null && refreshPosts != null) {
             PostResults(
                 posts = posts,
                 listState = listState,
@@ -868,6 +881,7 @@ private fun SearchResults(
                 // 设置 › 外观 › 搜索结果显示头像 decides both; off means the old slimmer card.
                 avatarSize = state.searchAvatarSize.dp.takeIf { state.showSearchAvatar },
             )
+        }
     }
 }
 

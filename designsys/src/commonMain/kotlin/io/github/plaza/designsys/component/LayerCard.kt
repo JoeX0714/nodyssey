@@ -13,6 +13,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -22,6 +23,7 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.nativeControls
 
 /**
  * A content card's corner radius: 16dp, still round enough to read as an object lifted off the page.
@@ -32,6 +34,15 @@ val LayerCardRadius = 16.dp
 
 /** A content card's corners — see [LayerCardRadius]. */
 val LayerCardShape: Shape = RoundedCornerShape(LayerCardRadius)
+
+/** Supplied from the app density preference; the design system has no dependency on settings. */
+val LocalCompactCards = staticCompositionLocalOf { false }
+
+private val IosStandardCardRadius = 18.dp
+private val IosStandardCardShape = RoundedCornerShape(IosStandardCardRadius)
+
+internal val defaultCardRadius: Dp
+    @Composable get() = if (nativeControls && !LocalCompactCards.current) IosStandardCardRadius else LayerCardRadius
 
 /** What a card's content is inset by, unless it says otherwise. */
 private val LayerCardPadding = PaddingValues(12.dp)
@@ -55,7 +66,7 @@ val LayerPageGutter = 8.dp
 fun LayerCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    shape: Shape = LayerCardShape,
+    shape: Shape = if (defaultCardRadius == LayerCardRadius) LayerCardShape else IosStandardCardShape,
     contentPadding: PaddingValues = LayerCardPadding,
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
     /** Selects the Material secondary-container fill for a row with open detail content. */

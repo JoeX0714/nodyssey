@@ -74,6 +74,8 @@ import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationSource
 import io.github.nodyssey.data.NotificationTab
 import io.github.nodyssey.data.UserSearchResult
+import io.github.nodyssey.ui.common.PageStage
+import io.github.nodyssey.ui.common.PageStageTransition
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.SignedOutState
 import io.github.nodyssey.ui.common.SiteErrorState
@@ -547,23 +549,40 @@ private fun BoxScope.NotificationGroup(
 ) {
     val isEmpty = state.isEmptyOf(tab)
     val error = state.errors[tab]
-    when {
-        state.isLoading && isEmpty -> LoadingState()
-
-        error != null && isEmpty -> {
+    val stage = when {
+        state.isLoading && isEmpty -> PageStage.SKELETON
+        error != null && isEmpty -> PageStage.ERROR
+        isEmpty && tab != NotificationTab.MESSAGES -> PageStage.EMPTY
+        else -> PageStage.CONTENT
+    }
+    PageStageTransition(
+        stage = stage,
+        error = error,
+        loading = { LoadingState() },
+        failure = { failure ->
             val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
-                error = error,
+                error = failure,
                 onRetry = onRetry,
-                onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },
+                onOpenBrowser = { onOpenBrowser(failure.webViewUrl(notificationsUrl)) },
                 onVerify = onVerify,
                 onSignIn = onSignIn,
                 readablePageUrl = notificationsUrl,
             )
-        }
-
-        // 私信 draws its own empty state, under the 新建私信 button that is the answer to it.
-        tab == NotificationTab.MESSAGES ->
+        },
+        empty = {
+            StatusView(
+                icon = Icons.Default.MailOutline,
+                shape = StatusShapes.Empty,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                iconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                title = stringResource(Res.string.notifications_empty),
+                primaryAction = StatusAction(stringResource(Res.string.action_retry), onRetry),
+            )
+        },
+    ) {
+        // The conversation list owns its empty state and new-message button.
+        if (tab == NotificationTab.MESSAGES) {
             ConversationList(
                 state = state,
                 listState = conversationListState,
@@ -577,18 +596,7 @@ private fun BoxScope.NotificationGroup(
                 onVerify = onVerify,
                 bottomInset = bottomInset,
             )
-
-        isEmpty ->
-            StatusView(
-                icon = Icons.Default.MailOutline,
-                shape = StatusShapes.Empty,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                iconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                title = stringResource(Res.string.notifications_empty),
-                primaryAction = StatusAction(stringResource(Res.string.action_retry), onRetry),
-            )
-
-        else -> {
+        } else {
             val rows = remember(state.items, state.nowMillis) { notificationRows(state.items, state.nowMillis) }
             // fillMaxSize for the same reason 私信's list has it: a list shorter than the screen
             // leaves the rest of the page dispatching nothing, and the gesture that reopens the

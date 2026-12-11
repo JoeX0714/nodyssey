@@ -22,8 +22,10 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.compose.rememberConstraintsSizeResolver
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.SizeResolver
 import io.github.plaza.designsys.theme.LocalEinkMode
+import io.github.plaza.designsys.theme.LocalReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -60,10 +62,19 @@ actual fun AnimatedAsyncImage(
 ) {
     val context = LocalPlatformContext.current
     val constraints = rememberConstraintsSizeResolver()
-    val explicit = (model as? ImageRequest)?.defined?.sizeResolver
-    val request = remember(model, context, constraints, contentScale) {
-        val builder = (model as? ImageRequest)?.newBuilder() ?: ImageRequest.Builder(context).data(model)
-        if (explicit == null) {
+    val original = model as? ImageRequest
+    val reduceMotion = LocalReducedMotion.current || LocalEinkMode.current
+    val request = remember(model, context, constraints, contentScale, reduceMotion) {
+        val builder = original?.newBuilder() ?: ImageRequest.Builder(context).data(model)
+        // Coil on Darwin stores the transition in extras. Apply the caller's explicit duration
+        // (including zero) over our default. Memory-cache hits skip Coil's transition.
+        if (reduceMotion) {
+            builder.crossfade(false)
+        } else {
+            builder.crossfade(180)
+            original?.extras?.let(builder.extras::setAll)
+        }
+        if (original?.defined?.sizeResolver == null) {
             builder.size(if (contentScale == ContentScale.None) SizeResolver.ORIGINAL else constraints)
         }
         builder.build()
@@ -87,7 +98,7 @@ actual fun AnimatedAsyncImage(
 internal actual fun rememberAnimatedPainter(painter: AsyncImagePainter): Painter {
     val state by painter.state.collectAsState()
     val animated = (state as? AsyncImagePainter.State.Success)?.result?.image as? AnimatedFramesImage
-    if (animated != null && animated.frames.size > 1 && !LocalEinkMode.current) {
+    if (animated != null && animated.frames.size > 1 && !LocalEinkMode.current && !LocalReducedMotion.current) {
         return rememberFramePainter(animated)
     }
     return painter

@@ -39,6 +39,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import io.github.plaza.designsys.richtext.LocalImageLongPress
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.LocalStickerSizing
+import io.github.plaza.designsys.theme.LocalReducedMotion
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalFrostedGlass
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
@@ -126,6 +127,8 @@ actual fun AdaptiveModalSheet(
     val latestOneHandMode by rememberUpdatedState(oneHandMode)
     val latestOneHandModeAvailable by rememberUpdatedState(oneHandModeAvailable)
     val latestEinkMode by rememberUpdatedState(einkMode)
+    val latestCompactCards by rememberUpdatedState(LocalCompactCards.current)
+    val latestReducedMotion by rememberUpdatedState(LocalReducedMotion.current)
     val latestFrostedGlass by rememberUpdatedState(frostedGlass)
     val latestTonalElevation by rememberUpdatedState(tonalElevation)
     val latestRippleConfig by rememberUpdatedState(rippleConfig)
@@ -179,6 +182,8 @@ actual fun AdaptiveModalSheet(
                         LocalOneHandMode provides latestOneHandMode,
                         LocalOneHandModeAvailable provides latestOneHandModeAvailable,
                         LocalEinkMode provides latestEinkMode,
+                        LocalReducedMotion provides latestReducedMotion,
+                        LocalCompactCards provides latestCompactCards,
                         LocalFrostedGlass provides latestFrostedGlass,
                         LocalTonalElevationEnabled provides latestTonalElevation,
                         LocalRippleConfiguration provides latestRippleConfig,

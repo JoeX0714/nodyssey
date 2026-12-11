@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
@@ -104,6 +105,8 @@ import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.PageStage
+import io.github.nodyssey.ui.common.PageStageTransition
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.CollapsedRailAction
 import io.github.nodyssey.ui.common.CollapsedRailActionButton
@@ -185,6 +188,7 @@ import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerCard
+import io.github.plaza.designsys.component.LocalCompactCards
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.MetaStat
@@ -205,6 +209,7 @@ import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
+import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorder
 import io.github.plaza.designsys.theme.cardBorderStroke
@@ -988,12 +993,19 @@ private fun BoardFeed(
     // cannot point at.
     val elsewhere = onBrowseElsewhere.takeIf { board.slug != null }
 
-    // Replace the loading placeholder as soon as rows arrive, without composing two overlapping feeds.
-    when {
-        // An error only takes over the screen when there is nothing cached to show. With
-        // rows on screen the failure is not worth losing the content over.
-        noPosts && refreshError != null -> {
-            val error = refreshError.toSiteError()
+    val spacing = feedSpacing()
+    val stage = when {
+        !noPosts -> PageStage.CONTENT
+        refreshError != null -> PageStage.ERROR
+        loadStates.isRefreshIdle -> PageStage.EMPTY
+        else -> PageStage.SKELETON
+    }
+    PageStageTransition(
+        stage = stage,
+        error = refreshError?.toSiteError(),
+        loading = { FeedSkeleton(spacing = spacing) },
+        empty = { EmptyFeedState(onBrowseElsewhere = elsewhere) },
+        failure = { error ->
             val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
@@ -1013,84 +1025,78 @@ private fun BoardFeed(
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )
-        }
-
-        // Paging can report an idle remote refresh while Room is still loading the board.
-        noPosts && loadStates.isRefreshIdle ->
-            EmptyFeedState(onBrowseElsewhere = elsewhere)
-
-        noPosts -> FeedSkeleton()
-
-        else -> {
-            val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
-            // The rows carry their author's face, and one HTML page hands over fifty
-            // addresses at once — but not fifty pictures. Without this the reader
-            // scrolls onto a row and then waits for it; see [PrefetchAvatars].
-            //
-            // `peek` rather than `get`: asking for a row this far ahead must not be
-            // read as the reader arriving there and pull the next page in early.
-            PrefetchAvatars(
-                listState = listState,
-                itemCount = posts.itemCount,
-                size = if (compact) CompactCardAvatarSize else CardAvatarSize,
-                urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
-            )
-            AdaptivePullToRefreshBox(
-                isRefreshing = loadStates.refresh is LoadState.Loading,
-                onRefresh = refreshPosts,
+        },
+        liftOnLoad = true,
+    ) {
+        val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+        // The rows carry their author's face, and one HTML page hands over fifty
+        // addresses at once — but not fifty pictures. Without this the reader
+        // scrolls onto a row and then waits for it; see [PrefetchAvatars].
+        //
+        // `peek` rather than `get`: asking for a row this far ahead must not be
+        // read as the reader arriving there and pull the next page in early.
+        PrefetchAvatars(
+            listState = listState,
+            itemCount = posts.itemCount,
+            size = if (compact) CompactCardAvatarSize else CardAvatarSize,
+            urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
+        )
+        AdaptivePullToRefreshBox(
+            isRefreshing = loadStates.refresh is LoadState.Loading,
+            onRefresh = refreshPosts,
+        ) {
+            LazyColumn(
+                // No bounce: a list under pull-to-refresh has the indicator for that. On
+                // iOS the bounce turned a fling into the top of the feed into a stretch, and
+                // the drag that followed went into pulling that stretch back — so a reader
+                // who kept pulling got no refresh until the list had come to rest and they
+                // pulled again.
+                overscrollEffect = null,
+                flingBehavior = rememberReadingFlingBehavior(),
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // The direction detector goes outside the app bar's connection so
+                    // it reads the raw gesture. Nested first, the app bar would eat
+                    // the first 64dp of every downward scroll into its own collapse
+                    // and the navigation bar would only start hiding afterwards.
+                    .nestedScroll(navigationBarScrollConnection)
+                    .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+                // Room under the last card for the FAB, so the foot of the feed can be read
+                // without the button sitting on it.
+                contentPadding = PaddingValues(
+                    start = spacing.gutter,
+                    end = spacing.gutter,
+                    top = Spacing.xs,
+                    bottom = FeedBottomClearance + bottomInset,
+                ),
+                verticalArrangement = Arrangement.spacedBy(spacing.cardGap),
             ) {
-                LazyColumn(
-                    // No bounce: a list under pull-to-refresh has the indicator for that. On
-                    // iOS the bounce turned a fling into the top of the feed into a stretch, and
-                    // the drag that followed went into pulling that stretch back — so a reader
-                    // who kept pulling got no refresh until the list had come to rest and they
-                    // pulled again.
-                    overscrollEffect = null,
-                    flingBehavior = rememberReadingFlingBehavior(),
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // The direction detector goes outside the app bar's connection so
-                        // it reads the raw gesture. Nested first, the app bar would eat
-                        // the first 64dp of every downward scroll into its own collapse
-                        // and the navigation bar would only start hiding afterwards.
-                        .nestedScroll(navigationBarScrollConnection)
-                        .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
-                    // Room under the last card for the FAB, so the foot of the feed can be read
-                    // without the button sitting on it.
-                    contentPadding = PaddingValues(
-                        start = LayerPageGutter,
-                        end = LayerPageGutter,
-                        top = Spacing.xs,
-                        bottom = FeedBottomClearance + bottomInset,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(LayerCardGap),
-                ) {
-                    items(
-                        count = posts.itemCount,
-                        key = posts.itemKey { it.summary.postId },
-                        // A pinned row is one line and an ordinary one a card: kept apart so the
-                        // list reuses each for its own kind and times their prefetch separately.
-                        // Placeholders get Paging's own type.
-                        contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
-                    ) { index ->
-                        // Null is a counted row outside the loaded window, not a missing
-                        // one. Skipping it would collapse the space it is holding and
-                        // undo the stable indices placeholders were turned on for.
-                        when (val post = posts[index]) {
-                            null -> FeedRowPlaceholder()
+                items(
+                    count = posts.itemCount,
+                    key = posts.itemKey { it.summary.postId },
+                    // A pinned row is one line and an ordinary one a card: kept apart so the
+                    // list reuses each for its own kind and times their prefetch separately.
+                    // Placeholders get Paging's own type.
+                    contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
+                ) { index ->
+                    // Null is a counted row outside the loaded window, not a missing
+                    // one. Skipping it would collapse the space it is holding and
+                    // undo the stable indices placeholders were turned on for.
+                    when (val post = posts[index]) {
+                        null -> FeedRowPlaceholder(spacing = spacing)
 
-                            else ->
-                                PostRow(
-                                    post = post,
-                                    onClick = { onPostClick(post) },
-                                    sharedWithThread = sharedWithThread,
-                                )
-                        }
+                        else ->
+                            PostRow(
+                                post = post,
+                                onClick = { onPostClick(post) },
+                                sharedWithThread = sharedWithThread,
+                                spacing = spacing,
+                            )
                     }
-                    if (appendState is LoadState.Loading) {
-                        item(key = "append-spinner", contentType = "append-spinner") { AppendSpinner() }
-                    }
+                }
+                if (appendState is LoadState.Loading) {
+                    item(key = "append-spinner", contentType = "append-spinner") { AppendSpinner() }
                 }
             }
         }
@@ -1716,6 +1722,7 @@ internal fun PostRow(
      * moment is a state the shared-element machinery has no answer for.
      */
     sharedWithThread: Boolean = false,
+    spacing: FeedSpacing = FeedSpacing.Default,
 ) {
     val summary = post.summary
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
@@ -1738,8 +1745,8 @@ internal fun PostRow(
         modifier = modifier.fillMaxWidth(),
         // 已读标记: the card's own fill, so the state is a block rather than one line of quieter text.
         containerColor = readMarkCardColor(post.isRead),
-        contentPadding = PostCardPadding,
-        verticalArrangement = Arrangement.spacedBy(PostCardLineGap),
+        contentPadding = spacing.padding,
+        verticalArrangement = Arrangement.spacedBy(spacing.lineGap),
         selected = LocalSelectedPostId.current == summary.postId,
     ) {
         Row(
@@ -1762,7 +1769,7 @@ internal fun PostRow(
                 Text(
                     text = summary.authorName,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (spacing == FeedSpacing.IosStandard) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -1788,6 +1795,7 @@ internal fun PostRow(
             modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadTitle(summary.postId, THREAD_ORIGIN_FEED) },
         )
         Row(
+            modifier = if (spacing == FeedSpacing.IosStandard) Modifier.alpha(0.92f) else Modifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1836,11 +1844,14 @@ private fun LastReply(
     }
 }
 
-/** The card's inset: 14dp at the sides and a little less below than above, where the counts sit low. */
-private val PostCardPadding = PaddingValues(start = 14.dp, end = 14.dp, top = Spacing.md, bottom = 10.dp)
+internal enum class FeedSpacing(val gutter: Dp, val cardGap: Dp, val padding: PaddingValues, val lineGap: Dp) {
+    Default(LayerPageGutter, LayerCardGap, PaddingValues(start = 14.dp, end = 14.dp, top = Spacing.md, bottom = 10.dp), 6.dp),
+    IosStandard(12.dp, 8.dp, PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), 8.dp),
+}
 
-/** Between the card's three lines. */
-private val PostCardLineGap = 6.dp
+@Composable
+private fun feedSpacing(): FeedSpacing =
+    if (nativeControls && LocalDisplayDensity.current == DisplayDensity.STANDARD) FeedSpacing.IosStandard else FeedSpacing.Default
 
 /**
  * 紧凑密度's card: the standard card itself — its shape, fill, 已读 tint, selection and gap — cut
@@ -2057,7 +2068,7 @@ private inline fun Modifier.thenIf(
  * measurably feels faster for a list whose structure never varies.
  */
 @Composable
-private fun FeedSkeleton(modifier: Modifier = Modifier) {
+private fun FeedSkeleton(modifier: Modifier = Modifier, spacing: FeedSpacing = feedSpacing()) {
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val widths =
         if (compact) {
@@ -2075,11 +2086,11 @@ private fun FeedSkeleton(modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxSize()
-            .padding(horizontal = LayerPageGutter, vertical = Spacing.xs),
-        verticalArrangement = Arrangement.spacedBy(LayerCardGap),
+            .padding(horizontal = spacing.gutter, vertical = Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(spacing.cardGap),
     ) {
         widths.forEachIndexed { index, width ->
-            FeedRowPlaceholder(titleFraction = width, metaFraction = metaWidths[index])
+            FeedRowPlaceholder(titleFraction = width, metaFraction = metaWidths[index], spacing = spacing)
         }
     }
 }
@@ -2096,6 +2107,7 @@ private fun FeedSkeleton(modifier: Modifier = Modifier) {
 internal fun FeedRowPlaceholder(
     titleFraction: Float = 0.82f,
     metaFraction: Float = 0.48f,
+    spacing: FeedSpacing = feedSpacing(),
 ) {
     if (LocalDisplayDensity.current == DisplayDensity.COMPACT) {
         val (titleLine, metaLine) = compactPostCardLines()
@@ -2125,8 +2137,8 @@ internal fun FeedRowPlaceholder(
     }
     LayerCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PostCardPadding,
-        verticalArrangement = Arrangement.spacedBy(PostCardLineGap),
+        contentPadding = spacing.padding,
+        verticalArrangement = Arrangement.spacedBy(spacing.lineGap),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2143,11 +2155,14 @@ internal fun FeedRowPlaceholder(
         // Each bar centred in a line of the title's own height, so the card stands exactly as tall as
         // the two-line card that replaces it.
         val titleLine = with(LocalDensity.current) { postCardTitleStyle().lineHeight.toDp() }
-        listOf(1f, titleFraction).forEach { fraction ->
-            Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {
-                SkeletonBar(fraction = fraction, height = 15.dp)
+        val titleBars: @Composable () -> Unit = {
+            listOf(1f, titleFraction).forEach { fraction ->
+                Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {
+                    SkeletonBar(fraction = fraction, height = 15.dp)
+                }
             }
         }
+        if (spacing == FeedSpacing.IosStandard) Column { titleBars() } else titleBars()
         SkeletonBar(fraction = 0.5f, height = 12.dp, modifier = Modifier.padding(vertical = 2.dp))
     }
 }
@@ -2344,7 +2359,7 @@ private fun PostListScreenDarkPreview() {
 @Composable
 private fun PostListScreenCompactPreview() {
     PlazaTheme {
-        CompositionLocalProvider(LocalDisplayDensity provides DisplayDensity.COMPACT) {
+        CompositionLocalProvider(LocalDisplayDensity provides DisplayDensity.COMPACT, LocalCompactCards provides true) {
             PostListScreen(
                 state = previewState,
                 postsFor = { previewFeed().collectAsLazyPagingItems() },

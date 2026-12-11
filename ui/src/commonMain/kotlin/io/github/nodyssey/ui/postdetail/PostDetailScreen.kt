@@ -93,6 +93,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
@@ -131,6 +133,8 @@ import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
+import io.github.nodyssey.ui.common.PageStage
+import io.github.nodyssey.ui.common.PageStageTransition
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.BottomPullToRefreshBox
 import io.github.nodyssey.ui.common.IosHapticOnChange
@@ -295,6 +299,7 @@ import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.glassChromeSurface
 import io.github.plaza.designsys.theme.glassFloatingTopBarScrim
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
+import io.github.plaza.designsys.theme.LocalReducedMotion
 import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.readableWidth
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
@@ -896,26 +901,24 @@ fun PostDetailScreen(
                     )
                     if (result == SnackbarResult.ActionPerformed) onOpenBrowser(postUrl)
                 }
-                when {
-                    /*
-                     * Only where nothing told us anything about this thread — a notification, a deep
-                     * link, a cold start into a restored destination.
-                     *
-                     * A thread opened from a list does *not* come through here, even while it is still
-                     * loading. It goes straight to [ThreadList], which draws what the list already knew
-                     * and grey bars for the rest. Sending it here instead would put the loading state
-                     * and the thread in two different subtrees, and swapping one for the other disposes
-                     * the four shared elements mid-landing and flies them again.
-                     */
-                    !state.hasContent && state.isLoading && state.preview == null ->
+                // A list preview and its loaded thread share one CONTENT slot throughout navigation.
+                val stage = when {
+                    !state.hasContent && state.isLoading && state.preview == null -> PageStage.SKELETON
+                    !state.hasContent && error != null -> PageStage.ERROR
+                    else -> PageStage.CONTENT
+                }
+                PageStageTransition(
+                    stage = stage,
+                    error = error,
+                    loading = {
                         Box(Modifier.padding(top = topInset, bottom = bottomInset).readableWidth()) {
                             UnopenedThreadSkeleton()
                         }
-
-                    !state.hasContent && error != null ->
+                    },
+                    failure = { failure ->
                         Box(Modifier.padding(top = topInset, bottom = bottomInset)) {
                             SiteErrorState(
-                                error = error,
+                                error = failure,
                                 onRetry = onRetry,
                                 // A locked thread is fixed by signing in, not by loading it again in a
                                 // browser; a challenge is fixed on this thread's own URL. Both are named
@@ -931,76 +934,76 @@ fun PostDetailScreen(
                                 onBack = onBack.takeIf { showBackButton },
                             )
                         }
-
-                    else ->
-                        AdaptivePullToRefreshBox(
-                            isRefreshing = state.isRefreshing || state.isPrepending,
-                            onRefresh = {
-                                if (state.firstLoadedPage > 1) loadPrevious() else onPullRefresh()
-                            },
-                            modifier = Modifier.liquidGlassBackdropSource(threadBackdrop),
-                            state = pullToRefreshState,
-                            indicator = {
-                                AdaptivePullToRefreshIndicator(
-                                    state = pullToRefreshState,
-                                    isRefreshing = state.isRefreshing || state.isPrepending,
-                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset),
-                                )
-                            },
+                    },
+                ) {
+                    AdaptivePullToRefreshBox(
+                        isRefreshing = state.isRefreshing || state.isPrepending,
+                        onRefresh = {
+                            if (state.firstLoadedPage > 1) loadPrevious() else onPullRefresh()
+                        },
+                        modifier = Modifier.liquidGlassBackdropSource(threadBackdrop),
+                        state = pullToRefreshState,
+                        indicator = {
+                            AdaptivePullToRefreshIndicator(
+                                state = pullToRefreshState,
+                                isRefreshing = state.isRefreshing || state.isPrepending,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset),
+                            )
+                        },
+                    ) {
+                        // The same gesture at the foot of a thread the site has no more pages of:
+                        // where auto-append stops, dragging on re-reads the last page and brings in
+                        // the floors posted since. Disabled while a next page exists, because there
+                        // the drag already means "load it".
+                        BottomPullToRefreshBox(
+                            isRefreshing = state.isRefreshingTail,
+                            onRefresh = onRefreshTail,
+                            enabled = state.hasContent && !state.hasNextPage && !state.isAppending && !state.isPrepending,
+                            indicatorBottomPadding = readingControlsHeight + bottomInset,
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            // The same gesture at the foot of a thread the site has no more pages of:
-                            // where auto-append stops, dragging on re-reads the last page and brings in
-                            // the floors posted since. Disabled while a next page exists, because there
-                            // the drag already means "load it".
-                            BottomPullToRefreshBox(
-                                isRefreshing = state.isRefreshingTail,
-                                onRefresh = onRefreshTail,
-                                enabled = state.hasContent && !state.hasNextPage && !state.isAppending && !state.isPrepending,
-                                indicatorBottomPadding = readingControlsHeight + bottomInset,
-                                modifier = Modifier.fillMaxSize(),
+                            // Which thread a report on these floors came from, for 测评对比's basket;
+                            // each floor adds its own number on top. See [LocalReportOrigin].
+                            CompositionLocalProvider(
+                                LocalReportOrigin provides ReportOrigin(state.postId, state.title),
+                                // 1a: a long press on a picture in any floor opens the sheet above.
+                                LocalImageActions provides imageActions.open,
                             ) {
-                                // Which thread a report on these floors came from, for 测评对比's basket;
-                                // each floor adds its own number on top. See [LocalReportOrigin].
-                                CompositionLocalProvider(
-                                    LocalReportOrigin provides ReportOrigin(state.postId, state.title),
-                                    // 1a: a long press on a picture in any floor opens the sheet above.
-                                    LocalImageActions provides imageActions.open,
-                                ) {
-                                    ThreadList(
-                                        state = state,
-                                        listState = listState,
-                                        onOpenOriginalPost = openOriginalPost,
-                                        onLoadPrevious = ::loadPrevious,
-                                        onToggleOnlyAuthor = onToggleOnlyAuthor,
-                                        onRetryAuthor = onRetry,
-                                        highlightedFloor = highlightedFloor?.number,
-                                        onOpenBrowser = onLinkClick,
-                                        onImageClick = onImageClick,
-                                        onJumpToFloor = ::jumpToFloor,
-                                        onReact = reactTo,
-                                        onOpenFloorActions = { floorActions = it },
-                                        onReplyToFloor = onReply,
-                                        onQuoteFloor = onQuote,
-                                        onEditFloor = { target ->
-                                            // Same gate as everything else that writes: an expired session is
-                                            // discovered before the editor opens, not after a save is refused.
-                                            if (state.isSignedIn) onEdit(target) else onSignIn()
-                                        },
-                                        onAuthorClick = onAuthorClick,
-                                        // Same gate as the editor and the marks: the account has to exist before
-                                        // the action, not after a rejection that also spent the tap.
-                                        onCollect = { if (state.isSignedIn) onCollect() else onSignIn() },
-                                        voteContent = voteContent,
-                                        stardustContent = stardustContent,
-                                        onTitleBottom = { collapsedTitleThreshold = it },
-                                        lotteryContent = lotteryContent,
-                                        modifier = Modifier.readableWidth(),
-                                        topInset = topInset,
-                                        bottomPadding = bottomInset + readingControlsHeight + 16.dp,
-                                    )
-                                }
+                                ThreadList(
+                                    state = state,
+                                    listState = listState,
+                                    onOpenOriginalPost = openOriginalPost,
+                                    onLoadPrevious = ::loadPrevious,
+                                    onToggleOnlyAuthor = onToggleOnlyAuthor,
+                                    onRetryAuthor = onRetry,
+                                    highlightedFloor = highlightedFloor?.number,
+                                    onOpenBrowser = onLinkClick,
+                                    onImageClick = onImageClick,
+                                    onJumpToFloor = ::jumpToFloor,
+                                    onReact = reactTo,
+                                    onOpenFloorActions = { floorActions = it },
+                                    onReplyToFloor = onReply,
+                                    onQuoteFloor = onQuote,
+                                    onEditFloor = { target ->
+                                        // Same gate as everything else that writes: an expired session is
+                                        // discovered before the editor opens, not after a save is refused.
+                                        if (state.isSignedIn) onEdit(target) else onSignIn()
+                                    },
+                                    onAuthorClick = onAuthorClick,
+                                    // Same gate as the editor and the marks: the account has to exist before
+                                    // the action, not after a rejection that also spent the tap.
+                                    onCollect = { if (state.isSignedIn) onCollect() else onSignIn() },
+                                    voteContent = voteContent,
+                                    stardustContent = stardustContent,
+                                    onTitleBottom = { collapsedTitleThreshold = it },
+                                    lotteryContent = lotteryContent,
+                                    modifier = Modifier.readableWidth(),
+                                    topInset = topInset,
+                                    bottomPadding = bottomInset + readingControlsHeight + 16.dp,
+                                )
                             }
                         }
+                    }
                 }
 
                 if (state.hasContent && state.comments.isNotEmpty()) {
@@ -1189,6 +1192,22 @@ private fun threadPageColor(style: PostReplyStyle = PostReplyStyle.CARDS): Color
 
 /** A new landing restarts the highlight timer even when the same floor is tapped twice. */
 private class FloorHighlight(val number: Int)
+
+/** Measure the final body immediately so a floor jump never targets an intermediate height. */
+@Composable
+private fun Modifier.iosContentFade(visible: Boolean): Modifier {
+    if (!nativeControls || LocalReducedMotion.current) return this
+    val opacity = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "threadContent",
+    )
+    return graphicsLayer {
+        // Long-form posts can exceed a texture's maximum height.
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+        alpha = opacity.value
+    }
+}
 
 @Composable
 private fun floorBackground(highlighted: Boolean, resting: Color): Color {
@@ -1891,7 +1910,7 @@ private fun BlockAware(
             Box(Modifier.padding(horizontal = OriginalFloorInset, vertical = Spacing.sm)) {
                 BlockedFloorRow(floor = content.floor, isHot = content.isHot, onShow = { openedHere = true })
             }
-            HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f))
+            HorizontalDivider(color = floorDividerColor())
         }
     } else {
         // A row like the floor it stands in for, but a slim one: it is a line, not a post.
@@ -2150,6 +2169,7 @@ private fun ThreadOpeningPost(
     val opening = remember { OpeningCoordinates() }
 
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val bodyReveal = Modifier.iosContentFade(body != null)
     val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
     val cardGutter = if (compact) LayerPageGutter else 12.dp
 
@@ -2176,7 +2196,7 @@ private fun ThreadOpeningPost(
                 }
             },
             modifier = Modifier
-                .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else Spacing.lg)
+                .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else if (nativeControls) Spacing.lg + 2.dp else Spacing.lg)
                 .floorLongPress(longPress),
         )
         if (!showOpeningPost) return@Column
@@ -2230,6 +2250,7 @@ private fun ThreadOpeningPost(
             if (body.nodes.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.post_body_empty),
+                    modifier = bodyReveal,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2238,6 +2259,7 @@ private fun ThreadOpeningPost(
                     ImageActionsFrom(body.authorName, body.floor) {
                         PostRichContent(
                             nodes = body.nodes,
+                            modifier = bodyReveal,
                             onLinkClick = onOpenBrowser,
                             onImageClick = onImageClick,
                             onQuoteRefClick = { onJumpToFloor(it.floor) },
@@ -2319,6 +2341,7 @@ private fun OriginalOpeningPost(
     val longPress = onMore.takeIf { showOpeningPost && !blocked }
     val opening = remember { OpeningCoordinates() }
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val bodyReveal = Modifier.iosContentFade(body != null)
 
     LayerCard(
         modifier = Modifier
@@ -2326,7 +2349,11 @@ private fun OriginalOpeningPost(
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
         containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
-        contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
+        contentPadding = when {
+            compact -> CompactOriginalOpeningPadding
+            nativeControls -> IosOriginalOpeningPadding
+            else -> OriginalOpeningPadding
+        },
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),
     ) {
         ThreadHeader(
@@ -2390,6 +2417,7 @@ private fun OriginalOpeningPost(
         if (body.nodes.isEmpty()) {
             Text(
                 text = stringResource(Res.string.post_body_empty),
+                modifier = bodyReveal,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2398,6 +2426,7 @@ private fun OriginalOpeningPost(
                 ImageActionsFrom(body.authorName, body.floor) {
                     PostRichContent(
                         nodes = body.nodes,
+                        modifier = bodyReveal,
                         onLinkClick = onOpenBrowser,
                         onImageClick = onImageClick,
                         onQuoteRefClick = { onJumpToFloor(it.floor) },
@@ -2468,6 +2497,8 @@ private fun originalReplyBodyStyle(): TextStyle =
  * reply's name and body start 18dp in — closer to the page than the 1.3.4 layouts' 24dp.
  */
 private val OriginalFloorInset = 10.dp
+
+private val IosOriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = Spacing.sm + 2.dp)
 
 private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
 
@@ -2548,9 +2579,11 @@ private fun CommentsHeader(
             }
         }
     }
-    if (state.isScanningAuthor || state.isPrepending) {
+    val scanning = state.isScanningAuthor || state.isPrepending
+    val hintReveal = Modifier.iosContentFade(scanning)
+    if (scanning) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = if (original) OriginalFloorInset else 16.dp, vertical = 6.dp),
+            hintReveal.fillMaxWidth().padding(horizontal = if (original) OriginalFloorInset else 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2617,7 +2650,8 @@ private fun CommentRow(
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     FloorRow(
         modifier = Modifier.floorLongPressSemantics(onMore),
-        bottomPadding = if (compact) Spacing.xs else 0.dp,
+        verticalPadding = if (!compact && nativeControls) 16.dp else 14.dp,
+        bottomPadding = if (compact) Spacing.xs else if (nativeControls) 2.dp else 0.dp,
         showDivider = showDivider,
     ) {
         if (compact) {
@@ -2787,7 +2821,7 @@ private fun OriginalCommentRow(
                 .padding(
                     start = OriginalFloorInset,
                     end = OriginalFloorInset,
-                    top = if (compact) 6.dp else 8.dp,
+                    top = if (compact) 6.dp else if (nativeControls) 10.dp else 8.dp,
                     bottom = 0.dp,
                 ).floorLongPressSemantics(onMore),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -2861,7 +2895,7 @@ private fun OriginalCommentRow(
                 )
             }
         }
-        HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f))
+        HorizontalDivider(color = floorDividerColor())
     }
 }
 
@@ -2918,6 +2952,12 @@ private fun OriginalCommentFoot(
     }
 }
 
+@Composable
+private fun floorDividerColor(): Color {
+    val standardIos = nativeControls && LocalDisplayDensity.current == DisplayDensity.STANDARD
+    return LocalPlazaLayers.current.divider.copy(alpha = if (standardIos) 0.36f else 0.5f)
+}
+
 /**
  * Shared floor content and gutters. A reply surface provides its own separation; standalone rows
  * and shared-image captures can retain the optional divider.
@@ -2942,7 +2982,7 @@ private fun FloorRow(
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else Spacing.md),
             content = content,
         )
-        if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = inset))
+        if (showDivider) HorizontalDivider(color = floorDividerColor(), modifier = Modifier.padding(horizontal = inset))
     }
 }
 

@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.plaza.designsys.component.LocalCompactCards
 import io.github.nodyssey.data.settings.ColorSource
 import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.ThemeMode
@@ -274,6 +276,7 @@ internal fun NodysseyChrome(
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
                 LocalDisplayDensity provides settings.displayDensity,
+                LocalCompactCards provides (settings.displayDensity == DisplayDensity.COMPACT),
                 // 已读标记 rides here for the same reason 表情大小 does: three list surfaces paint a
                 // card and none of them owns the setting, so the answer has to arrive from above or
                 // it would drift between the feed and the search results. Null colour = the theme's.

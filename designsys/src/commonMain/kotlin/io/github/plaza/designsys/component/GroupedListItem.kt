@@ -139,6 +139,7 @@ fun GroupedListItem(
             .onPlaced { textStart.row = it }
             .groupSlice(
                 layers = layers,
+                shape = shape,
                 first = first,
                 last = last,
                 drawCard = !LocalInGroupCard.current,
@@ -344,17 +345,19 @@ private fun Modifier.groupDivider(
  * first and last may cast past their outer edge, so the two sides line up from slice to slice into the
  * shadow of one card. A shadow per row unclipped would lay a band across every seam.
  *
- * Takes [layers] rather than reading [LocalPlazaLayers] so it stays a plain modifier factory.
+ * The fill, outline and shadow all use the same outer corners.
  */
+@Composable
 fun Modifier.groupSlice(
     layers: PlazaLayers,
     first: Boolean,
     last: Boolean,
     dividerInset: Dp = GroupDividerInset,
-): Modifier = groupSlice(layers, first, last, drawCard = true, dividerStart = { dividerInset.toPx() })
+): Modifier = groupSlice(layers, groupShape(first, last), first, last, drawCard = true, dividerStart = { dividerInset.toPx() })
 
 private fun Modifier.groupSlice(
     layers: PlazaLayers,
+    shape: Shape,
     first: Boolean,
     last: Boolean,
     drawCard: Boolean,
@@ -362,7 +365,6 @@ private fun Modifier.groupSlice(
 ): Modifier {
     val divider = if (first) Modifier else Modifier.groupDivider(layers, dividerStart)
     if (!drawCard) return then(divider)
-    val shape = groupShape(first, last)
     val shadowed =
         if (!layers.shadows) {
             this
@@ -376,12 +378,12 @@ private fun Modifier.groupSlice(
                         right = size.width + bleed,
                         bottom = if (last) size.height + bleed else size.height,
                     ) { this@drawWithContent.drawContent() }
-                }.cardShadow(SliceShadowShape(first, last), enabled = true)
+                }.cardShadow(SliceShadowShape(first, last, shape), enabled = true)
         }
     return shadowed
         .clip(shape)
         .background(layers.card)
-        .then(layers.cardBorder?.let { Modifier.groupOutline(it, first, last) } ?: Modifier)
+        .then(layers.cardBorder?.let { Modifier.groupOutline(it, first, last, shape) } ?: Modifier)
         .then(divider)
 }
 
@@ -394,13 +396,14 @@ private fun Modifier.groupOutline(
     color: Color,
     first: Boolean,
     last: Boolean,
+    shape: Shape,
 ): Modifier =
     drawWithContent {
         drawContent()
         val stroke = 1.dp.toPx()
         val top = if (first) stroke / 2 else -stroke
         val bottom = if (last) size.height - stroke / 2 else size.height + stroke
-        val outline = groupShape(first, last).createOutline(Size(size.width - stroke, bottom - top), layoutDirection, this)
+        val outline = shape.createOutline(Size(size.width - stroke, bottom - top), layoutDirection, this)
         translate(left = stroke / 2, top = top) { drawOutline(outline, color, style = Stroke(stroke)) }
     }
 
@@ -421,17 +424,18 @@ private val SLICE_SHADOW_BLEED = 32.dp
  * and went on fading at both seams. A path is the one outline it casts where it is. Remove the
  * conversion if the renderer comes to honour a rectangle's bounds.
  */
-private class SliceShadowShape(
+private data class SliceShadowShape(
     private val first: Boolean,
     private val last: Boolean,
+    private val shape: Shape,
 ) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         // A group of one is the whole card, and has nothing to stretch past.
-        if (first && last) return groupShape(first = true, last = true).createOutline(size, layoutDirection, density)
+        if (first && last) return shape.createOutline(size, layoutDirection, density)
         val bleed = with(density) { SLICE_SHADOW_BLEED.toPx() }
         val top = if (first) 0f else -bleed
         val bottom = if (last) size.height else size.height + bleed
-        val outline = groupShape(first, last).createOutline(Size(size.width, bottom - top), layoutDirection, density)
+        val outline = shape.createOutline(Size(size.width, bottom - top), layoutDirection, density)
         val shift = Offset(0f, top)
         return Outline.Generic(
             Path().apply {
@@ -443,10 +447,6 @@ private class SliceShadowShape(
             },
         )
     }
-
-    override fun equals(other: Any?): Boolean = other is SliceShadowShape && other.first == first && other.last == last
-
-    override fun hashCode(): Int = 31 * first.hashCode() + last.hashCode()
 }
 
 /**

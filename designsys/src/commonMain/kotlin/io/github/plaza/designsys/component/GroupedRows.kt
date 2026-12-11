@@ -34,15 +34,17 @@ import io.github.plaza.designsys.theme.Spacing
  * corners, square at the seams. See [GroupedListItem] and [groupSlice], which are the only things
  * that should need it.
  */
-fun groupShape(first: Boolean, last: Boolean): Shape =
-    RoundedCornerShape(
-        topStart = if (first) GROUP_OUTER_RADIUS else GROUP_SEAM_RADIUS,
-        topEnd = if (first) GROUP_OUTER_RADIUS else GROUP_SEAM_RADIUS,
-        bottomEnd = if (last) GROUP_OUTER_RADIUS else GROUP_SEAM_RADIUS,
-        bottomStart = if (last) GROUP_OUTER_RADIUS else GROUP_SEAM_RADIUS,
+@Composable
+fun groupShape(first: Boolean, last: Boolean): Shape {
+    val radius = defaultCardRadius
+    return RoundedCornerShape(
+        topStart = if (first) radius else GROUP_SEAM_RADIUS,
+        topEnd = if (first) radius else GROUP_SEAM_RADIUS,
+        bottomEnd = if (last) radius else GROUP_SEAM_RADIUS,
+        bottomStart = if (last) radius else GROUP_SEAM_RADIUS,
     )
+}
 
-private val GROUP_OUTER_RADIUS = LayerCardRadius
 private val GROUP_SEAM_RADIUS = 0.dp
 
 /**
