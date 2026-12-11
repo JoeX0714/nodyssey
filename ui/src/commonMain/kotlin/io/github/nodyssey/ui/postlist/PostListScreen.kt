@@ -814,7 +814,7 @@ fun PostListScreen(
                     },
                     onBoardClick = onBoardClick,
                     onArrangementChange = onArrangementChange,
-                    trailing = if (detachedSearch) {
+                    leading = if (detachedSearch) {
                         { SortButton(currentState.sort, onSortChange, inBoardStrip = true) }
                     } else null,
                 )
@@ -954,7 +954,7 @@ fun PostListScreen(
                         onNext = { goToPage((visiblePage + 1).coerceAtMost(state.totalPages)) },
                         onPageClick = { showPageSheet = true },
                         collapsedAction = collapsedRefreshAction,
-                        onCreatePost = onCreatePost,
+                        onCreatePost = if (detachedSearch) null else onCreatePost,
                         preferHorizontal = wide || LocalIosPad.current,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -1188,7 +1188,7 @@ private fun FeedPageBar(
     onNext: () -> Unit,
     onPageClick: () -> Unit,
     collapsedAction: CollapsedRailAction,
-    onCreatePost: () -> Unit,
+    onCreatePost: (() -> Unit)?,
     preferHorizontal: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -1199,7 +1199,8 @@ private fun FeedPageBar(
     SubcomposeLayout(modifier.padding(Spacing.lg)) { constraints ->
         // Base the fit on all three keys, so collapsing the shortcuts while scrolling keeps the
         // controls in the same place. A short viewport can otherwise compress the FAB.
-        val short = constraints.maxHeight.toDp() < Sizes.minTouchTarget * 3 + PlazaFabHeight + gap + Spacing.sm
+        val fabSpace = if (onCreatePost != null) PlazaFabHeight + gap else 0.dp
+        val short = constraints.maxHeight.toDp() < Sizes.minTouchTarget * 3 + fabSpace + Spacing.sm
         val horizontal = (preferHorizontal || short) && constraints.maxWidth.toDp() >= 280.dp
         val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
         val placeables =
@@ -1240,7 +1241,7 @@ private fun FeedPageBarControls(
     onNext: () -> Unit,
     onPageClick: () -> Unit,
     collapsedAction: CollapsedRailAction,
-    onCreatePost: () -> Unit,
+    onCreatePost: (() -> Unit)?,
 ) {
     val controls: @Composable () -> Unit = {
         PageJumpRail(
@@ -1257,13 +1258,15 @@ private fun FeedPageBarControls(
             vertical = !horizontal,
             collapsedAction = collapsedAction,
         )
-        PlazaExtendedFab(
-            text = stringResource(Res.string.action_create_post),
-            icon = Icons.Default.Edit,
-            nativeSymbol = "square.and.pencil",
-            onClick = onCreatePost,
-            expanded = expanded,
-        )
+        if (onCreatePost != null) {
+            PlazaExtendedFab(
+                text = stringResource(Res.string.action_create_post),
+                icon = Icons.Default.Edit,
+                nativeSymbol = "square.and.pencil",
+                onClick = onCreatePost,
+                expanded = expanded,
+            )
+        }
     }
     if (horizontal) {
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
@@ -1537,12 +1540,12 @@ private fun SortButton(
         action = GlassAction(
             label = if (inBoardStrip) "$sortLabel, ${sortLabels.getValue(sort)}" else sortLabel,
             onClick = {},
-            symbol = if (inBoardStrip) "chevron.down" else "arrow.up.arrow.down",
-            title = sortLabels.getValue(sort).takeIf { inBoardStrip },
+            symbol = "arrow.up.arrow.down",
+            title = null,
             compact = inBoardStrip,
             menu = sortMenuActions(sort, sortLabels::getValue, ::select),
         ),
-        modifier = if (inBoardStrip) Modifier.height(30.dp).widthIn(max = 132.dp) else Modifier.size(HeaderControlHeight),
+        modifier = if (inBoardStrip) Modifier.fillMaxSize() else Modifier.size(HeaderControlHeight),
     ) {
         Box {
             FilledIconButton(

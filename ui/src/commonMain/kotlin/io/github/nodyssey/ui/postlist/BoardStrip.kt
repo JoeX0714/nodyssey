@@ -73,8 +73,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -152,7 +150,7 @@ internal fun BoardStrip(
     highlightedSlug: String?,
     onBoardClick: (String?) -> Unit,
     onArrangementChange: (order: List<String>, parked: Set<String>) -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -250,8 +248,6 @@ internal fun BoardStrip(
          * what [BoardFlow] insets — the rows below it run the full width of the screen. While editing
          * the toggle sits in the header instead, and the first row gets its width back.
          */
-        var trailingWidth by remember { mutableStateOf(0.dp) }
-        val reserved = if (trailing == null) 0.dp else trailingWidth + PillGap
         Box(Modifier.fillMaxWidth()) {
             if (expanded) {
                 val slots = if (editing) draft else boards.map { BoardSlot(it, parked = false) }
@@ -260,7 +256,8 @@ internal fun BoardStrip(
                     parkedSlots = slots.filter { it.parked },
                     selectedSlug = highlightedSlug,
                     editing = editing,
-                    firstRowInset = if (editing) 0.dp else ToggleWidth + PillGap + reserved,
+                    firstRowInset = if (editing) 0.dp else ToggleWidth + PillGap,
+                    reserveLeadingCell = leading != null && !editing,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = Spacing.md, end = ToggleEndInset),
@@ -284,12 +281,13 @@ internal fun BoardStrip(
             } else {
                 val eink = LocalEinkMode.current
                 Row(Modifier.fillMaxWidth()) {
+                    if (leading != null) Spacer(Modifier.width(Spacing.md + ToggleWidth + PillGap))
                     LazyRow(
                         state = rowState,
                         modifier = Modifier
                             .weight(1f)
                             .then(if (eink) Modifier else Modifier.fadingEndEdge(rowState, length = COLLAPSED_FADE_WIDTH)),
-                        contentPadding = PaddingValues(start = Spacing.md),
+                        contentPadding = PaddingValues(start = if (leading == null) Spacing.md else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(PillGap),
                     ) {
                         items(count = boards.size, key = { boards[it].slug ?: FRONT_PAGE_KEY }) { index ->
@@ -302,7 +300,7 @@ internal fun BoardStrip(
                         }
                     }
                     // Keep the scrolling row clear of the toggle by the same PillGap between pills.
-                    Spacer(Modifier.width(ToggleSlotWidth + reserved))
+                    Spacer(Modifier.width(ToggleSlotWidth))
                 }
             }
             // The same [PillHeight] band the pills are pinned to, so the button's shape sits on the
@@ -312,6 +310,12 @@ internal fun BoardStrip(
             // The end inset keeps the button off the display edge, where it used to sit flush because
             // it was the only thing in this row without padding of its own.
             if (!editing) {
+                if (leading != null) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(start = Spacing.md).size(width = ToggleWidth, height = PillHeight),
+                        contentAlignment = Alignment.Center,
+                    ) { leading() }
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -319,13 +323,7 @@ internal fun BoardStrip(
                         .padding(end = ToggleEndInset),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PillGap)) {
-                        if (trailing != null) {
-                            val density = LocalDensity.current
-                            Box(Modifier.onSizeChanged { trailingWidth = with(density) { it.width.toDp() } }) { trailing() }
-                        }
-                        BoardToggle(expanded = expanded, onClick = { expanded = !expanded })
-                    }
+                    BoardToggle(expanded = expanded, onClick = { expanded = !expanded })
                 }
             }
         }
@@ -440,6 +438,7 @@ private fun ExpandedBoards(
     selectedSlug: String?,
     editing: Boolean,
     firstRowInset: Dp,
+    reserveLeadingCell: Boolean,
     modifier: Modifier,
     onBoardClick: (String?) -> Unit,
     onEnterEditing: () -> Unit,
@@ -559,6 +558,8 @@ private fun ExpandedBoards(
                     .onGloballyPositioned { containerCoords = it }
                     .then(gestures),
             ) {
+                // Only the first grid cell belongs to the leading control. Later rows use every column.
+                if (reserveLeadingCell) Spacer(Modifier.size(width = ToggleWidth, height = PillHeight))
                 slots.forEach { slot ->
                     // Identity, not position. Without it Compose would reuse each node for whatever pill
                     // now sits at that index — the content would teleport and there would be nothing left
