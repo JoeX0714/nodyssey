@@ -62,7 +62,9 @@ import io.github.plaza.designsys.component.ReadingFlingFriction
 import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.richtext.StickerSizing
+import io.github.plaza.designsys.theme.LocalLiquidGlassTint
 import io.github.plaza.designsys.theme.PlazaTheme
+import io.github.plaza.designsys.theme.nativeGlassAvailable
 import kotlinx.coroutines.launch
 
 /** Uses the current theme while the Android shell disposes the previous site's navigation. */
@@ -267,7 +269,11 @@ internal fun NodysseyChrome(
             // 测评对比's basket rides here for the reason 测评报告 does: a report turns up wherever a
             // post body does, and the card is what adds to it.
             val reportCompareBasket = rememberReportCompareBasket(container.reportCompareStore)
+            val tintPreview = if (nativeGlassAvailable) {
+                container.settingsRepository.liquidGlassTintPreview.collectAsStateWithLifecycle().value
+            } else null
             CompositionLocalProvider(
+                LocalLiquidGlassTint provides (tintPreview ?: settings.liquidGlassTint),
                 LocalUriHandler provides browserLinks.uriHandler,
                 LocalBottomBarStyle provides settings.bottomBarStyle,
                 LocalBottomBarPosition provides settings.bottomBarPosition,

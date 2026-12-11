@@ -75,6 +75,7 @@ import com.github.panpf.zoomimage.CoilZoomState
 import com.github.panpf.zoomimage.compose.coil.CoilComposeSubsamplingImageGenerator
 import com.github.panpf.zoomimage.rememberCoilZoomState
 import com.github.panpf.zoomimage.subsampling.SubsamplingImageGenerateResult
+import com.github.panpf.zoomimage.zoom.ContinuousTransformType
 import com.github.panpf.zoomimage.zoom.Edge
 import com.github.panpf.zoomimage.zoom.ReadMode
 import io.github.nodyssey.ui.common.rememberShareText
@@ -98,6 +99,8 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.imageLoadFailureText
+import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
@@ -135,6 +138,7 @@ fun ImageViewerScreen(
 
     val shareText = rememberShareText()
     val haptics = LocalHapticFeedback.current
+    val feedback = rememberPlatformHaptics()
     val imageActions = rememberImageActionsState()
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, urls.lastIndex)) { urls.size }
     var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
@@ -196,6 +200,7 @@ fun ImageViewerScreen(
         // once this notice becomes the visible currentSnackbarData so recreation while queued
         // still preserves the unshown save outcome.
         queuedEventId = event.id
+        if (event.outcome == SaveOutcome.SAVED) feedback.success()
         activeNoticeJob?.cancel()
         if (current != null && liveVisuals?.actionLabel == null) {
             current.dismiss()
@@ -514,6 +519,12 @@ internal fun ZoomableImage(
     }
     zoomState.zoomable.setReadMode(VerticalReadMode)
     val zoom = zoomState.zoomable
+    if (nativeControls && isCurrentPage) {
+        val feedback = rememberPlatformHaptics()
+        // Double-tap runs ZoomImage’s scale animation. Pinch and drag use its gesture state.
+        val switchingScale = zoom.continuousTransformType == ContinuousTransformType.SCALE
+        LaunchedEffect(switchingScale) { if (switchingScale) feedback.lightTap() }
+    }
     val canDismissByDrag = zoom.scrollEdge.vertical == Edge.BOTH && zoom.transform.scale.scaleX <= zoom.minScale
     val canPage = zoom.scrollEdge.horizontal == Edge.BOTH
     LaunchedEffect(isCurrentPage, canDismissByDrag, canPage) {

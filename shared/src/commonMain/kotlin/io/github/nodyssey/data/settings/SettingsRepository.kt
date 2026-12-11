@@ -70,6 +70,22 @@ class SettingsRepository(
     /** 表情管理's settings — CDN choice, group order — kept in this same store; see [StickerSettingsStore]. */
     val stickerSettings: StickerSettingsStore = StickerSettingsStore(dataStore)
 
+    private val tintPreview = MutableStateFlow<Float?>(null)
+    val liquidGlassTintPreview = tintPreview.asStateFlow()
+
+    fun previewLiquidGlassTint(value: Float?) {
+        tintPreview.value = value?.coerceIn(0f, 1f)
+    }
+
+    suspend fun setLiquidGlassTint(value: Float) {
+        val tint = value.coerceIn(0f, 1f)
+        try {
+            edit { it[KEY_LIQUID_GLASS_TINT] = tint }
+        } finally {
+            tintPreview.compareAndSet(tint, null)
+        }
+    }
+
     val settings: Flow<UserSettings> = dataStore.data
         // A corrupt or unreadable store must not take the app down; fall back to defaults.
         .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
@@ -97,6 +113,7 @@ class SettingsRepository(
                     ?.let { runCatching { ReadMarkStyle.valueOf(it) }.getOrNull() }
                     ?: ReadMarkStyle.BLOCK,
                 readMarkColor = preferences[KEY_READ_MARK_COLOR],
+                liquidGlassTint = preferences[KEY_LIQUID_GLASS_TINT]?.coerceIn(0f, 1f) ?: 0.35f,
                 fontScale = preferences[KEY_FONT_SCALE] ?: 1f,
                 oneHandMode = preferences[KEY_ONE_HAND_MODE] ?: oneHandModeDefault,
                 einkMode = preferences[KEY_EINK_MODE] ?: false,
@@ -768,6 +785,7 @@ class SettingsRepository(
                 "SEED" -> ColorSource.CUSTOM
                 else -> runCatching { ColorSource.valueOf(stored) }.getOrNull()
             }
+        private val KEY_LIQUID_GLASS_TINT = floatPreferencesKey("liquid_glass_tint")
         private val KEY_FONT_SCALE = floatPreferencesKey("font_scale")
         private val KEY_ONE_HAND_MODE = booleanPreferencesKey("one_hand_mode")
         private val KEY_EINK_MODE = booleanPreferencesKey("eink_mode")
@@ -1188,6 +1206,7 @@ data class UserSettings(
      * 通知 is where the blank is most often taken for a layout bug, so it is where the note sits.
      */
     val oneHandTipDismissed: Boolean = false,
+    val liquidGlassTint: Float = 0.35f,
 ) {
     /**
      * Whether 毛玻璃质感 is active for the chosen bottom-bar style. Switching to the classic docked

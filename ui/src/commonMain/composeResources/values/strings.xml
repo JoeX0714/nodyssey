@@ -398,6 +398,10 @@
     <string name="settings_one_hand">单手模式</string>
     <string name="settings_one_hand_hint">二级页顶部留出可下拉的大标题区</string>
     <!-- 墨水屏模式的开关。副标题不说「不影响明暗」，因为它恰恰接管了明暗；说的是它接管了什么。 -->
+    <string name="settings_liquid_glass">液态玻璃</string>
+    <string name="settings_liquid_glass_hint">“透明”更通透，“色调”可增加不透明度，提升内容和控制项的对比度。</string>
+    <string name="settings_liquid_glass_clear">透明</string>
+    <string name="settings_liquid_glass_tinted">色调</string>
     <string name="settings_eink">墨水屏模式</string>
     <string name="settings_eink_hint">纯黑白，关闭动效和阴影</string>
     <!-- 「主题」那一行在墨水屏模式下的副标题，替换掉平时那句。行本身会一并置灰。 -->

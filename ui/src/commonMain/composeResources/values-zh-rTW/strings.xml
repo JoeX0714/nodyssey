@@ -318,6 +318,10 @@
     <string name="settings_theme_mode">明暗</string>
     <string name="settings_one_hand">單手模式</string>
     <string name="settings_one_hand_hint">二級頁頂部留出可下拉的大標題區</string>
+    <string name="settings_liquid_glass">液態玻璃</string>
+    <string name="settings_liquid_glass_hint">「透明」更通透，「色調」可增加不透明度，提升內容和控制項的對比度。</string>
+    <string name="settings_liquid_glass_clear">透明</string>
+    <string name="settings_liquid_glass_tinted">色調</string>
     <string name="settings_eink">電子紙模式</string>
     <string name="settings_eink_hint">純黑白，關閉動效和陰影</string>
     <string name="settings_theme_eink_hint">電子紙模式已接管配色</string>

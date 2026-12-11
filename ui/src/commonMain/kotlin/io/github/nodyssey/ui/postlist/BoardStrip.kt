@@ -224,7 +224,11 @@ internal fun BoardStrip(
     Column(
         Modifier
             .animateContentSize(
-                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                animationSpec = if (nativeControls && !LocalReducedMotion.current) {
+                    MaterialTheme.motionScheme.fastSpatialSpec()
+                } else {
+                    MaterialTheme.motionScheme.defaultSpatialSpec()
+                },
             )
             // Air above the pills, whether the header is showing or folded away over them; the list's
             // own top padding makes up the rest below.

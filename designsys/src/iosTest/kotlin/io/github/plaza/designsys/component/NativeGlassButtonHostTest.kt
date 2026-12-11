@@ -97,7 +97,7 @@ class NativeGlassButtonHostTest {
     @Test
     fun `pre iOS 26 floating button host mounts blur safely through clip transitions and updates`() {
         val action = GlassAction("Floor", {}, title = "1 / 20")
-        val host = NativeGlassButtonHost(action, glassConfiguration = { null })
+        val host = NativeGlassButtonHost(action, glassConfiguration = { _, _ -> null })
         val clipHost = NativeClipContainer(host.view)
         host.update(action, UIColor.blueColor, dark = false, scale = 1f, floating = true)
         clipHost.setFrame(CGRectMake(0.0, 0.0, 120.0, 48.0))
@@ -195,10 +195,10 @@ class NativeGlassButtonHostTest {
         assertEquals(rawNoticeH, clippedNoticeH, 0.5)
 
         val floorAction = GlassAction("Floor", {}, title = "1 / 20")
-        val rawButton = NativeGlassButtonHost(floorAction, glassConfiguration = { null }).apply {
+        val rawButton = NativeGlassButtonHost(floorAction, glassConfiguration = { _, _ -> null }).apply {
             update(floorAction, UIColor.blueColor, dark = false, scale = 1f, floating = true)
         }
-        val clippedButtonHost = NativeGlassButtonHost(floorAction, glassConfiguration = { null }).apply {
+        val clippedButtonHost = NativeGlassButtonHost(floorAction, glassConfiguration = { _, _ -> null }).apply {
             update(floorAction, UIColor.blueColor, dark = false, scale = 1f, floating = true)
         }
         val (rawButtonW, rawButtonH) = measureAsComposeInterop(rawButton.view, maxWidth = 240.0)

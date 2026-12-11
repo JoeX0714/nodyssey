@@ -226,6 +226,17 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setScrollDamping(value) }
     }
 
+    fun previewLiquidGlassTint(value: Float) = settings.previewLiquidGlassTint(value)
+
+    fun setLiquidGlassTint(value: Float) {
+        viewModelScope.launch { settings.setLiquidGlassTint(value) }
+    }
+
+    override fun onCleared() {
+        settings.previewLiquidGlassTint(null)
+        super.onCleared()
+    }
+
     fun setFontScale(value: Float) {
         viewModelScope.launch { settings.setFontScale(value) }
     }

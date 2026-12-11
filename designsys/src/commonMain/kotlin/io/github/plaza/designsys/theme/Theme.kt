@@ -37,6 +37,8 @@ val LocalPlazaDarkTheme = staticCompositionLocalOf { false }
  */
 val LocalPlazaFontScale = staticCompositionLocalOf { 1f }
 
+val LocalLiquidGlassTint = staticCompositionLocalOf { 0.35f }
+
 /**
  * 单手模式 — whether [io.github.plaza.designsys.component.OneHandTopAppBar] is allowed any blank
  * above its toolbar at all.

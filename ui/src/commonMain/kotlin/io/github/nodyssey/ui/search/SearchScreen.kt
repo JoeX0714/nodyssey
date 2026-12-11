@@ -161,6 +161,8 @@ import io.github.plaza.designsys.component.PrefetchAvatars
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
+import io.github.plaza.designsys.component.iosPressScale
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -619,11 +621,15 @@ private fun TargetSwitch(
     selected: SearchTarget,
     onTargetChange: (SearchTarget) -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
     PillTabRow(
         selectedTabIndex = TargetOrder.indexOf(selected),
         tabs = TargetOrder.map { TabLabel(stringResource(it.labelRes())) },
-        onSelect = { onTargetChange(TargetOrder[it]) },
-        modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.lg),
+        onSelect = {
+            if (TargetOrder[it] != selected) haptics.selection()
+            onTargetChange(TargetOrder[it])
+        },
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.lg).iosPressScale(pressScale = 0.96f),
     )
 }
 
@@ -634,6 +640,7 @@ private fun ResultTabs(
     currentPage: Int,
     onTargetChange: (SearchTarget) -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
     UnderlineTabRow(
         selectedTabIndex = currentPage,
         // No count on 帖子: `/search` never returns a total, and the number of rows loaded so far is
@@ -647,8 +654,11 @@ private fun ResultTabs(
             val title = stringResource(target.labelRes())
             TabLabel(if (count == null) title else "$title · $count")
         },
-        onSelect = { onTargetChange(TargetOrder[it]) },
-        modifier = Modifier.padding(top = Spacing.md),
+        onSelect = {
+            if (it != currentPage) haptics.selection()
+            onTargetChange(TargetOrder[it])
+        },
+        modifier = Modifier.padding(top = Spacing.md).iosPressScale(pressScale = 0.96f),
     )
 }
 
@@ -670,6 +680,11 @@ private fun ResultScopeRow(
     onBoardChange: (String?) -> Unit,
     onSortChange: (FeedSort) -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
+    val openOptions = {
+        haptics.selection()
+        onOpenOptions()
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     val layers = LocalPlazaLayers.current
     Row(
@@ -681,11 +696,11 @@ private fun ResultScopeRow(
             val title = state.boards.title(board)
             InputChip(
                 selected = true,
-                onClick = onOpenOptions,
+                onClick = openOptions,
                 label = { Text(title, style = scopeLabelStyle()) },
                 // 3d draws the scope as a small tag in the line rather than a full chip; 28dp is as
                 // far as it goes while the ✕ inside it stays a target. Material hit-tests it at 48.
-                modifier = Modifier.height(ScopeChipHeight),
+                modifier = Modifier.height(ScopeChipHeight).iosPressScale(pressScale = 0.96f),
                 shape = MaterialTheme.shapes.small,
                 trailingIcon = {
                     Box(
@@ -694,6 +709,7 @@ private fun ResultScopeRow(
                             .size(24.dp)
                             .clip(CircleShape)
                             .clickable(onClickLabel = stringResource(Res.string.search_clear_board, title)) {
+                                haptics.selection()
                                 onBoardChange(null)
                             },
                         contentAlignment = Alignment.Center,
@@ -711,10 +727,10 @@ private fun ResultScopeRow(
         } else {
             FilterChip(
                 selected = false,
-                onClick = onOpenOptions,
+                onClick = openOptions,
                 label = { Text(stringResource(Res.string.search_all_boards), style = scopeLabelStyle()) },
                 trailingIcon = { PlazaIcon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                modifier = Modifier.height(ScopeChipHeight),
+                modifier = Modifier.height(ScopeChipHeight).iosPressScale(pressScale = 0.96f),
                 shape = MaterialTheme.shapes.small,
                 colors = PlazaChipDefaults.filterChipColors(),
                 border = PlazaChipDefaults.border(),
@@ -722,7 +738,7 @@ private fun ResultScopeRow(
         }
         Box(Modifier.weight(1f))
         Box {
-            TextButton(onClick = { showSortMenu = true }) {
+            TextButton(onClick = { showSortMenu = true }, modifier = Modifier.iosPressScale(pressScale = 0.96f)) {
                 Text(
                     stringResource(state.sort.labelRes()),
                     style = scopeLabelStyle(),
@@ -745,6 +761,7 @@ private fun ResultScopeRow(
                 FeedSortOrder.forEach { sort ->
                     SortMenuItem(sort, state.sort) {
                         showSortMenu = false
+                        if (it != state.sort) haptics.selection()
                         onSortChange(it)
                     }
                 }
@@ -1035,10 +1052,15 @@ private fun HistoryRow(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
     GroupedListItem(
         first = first,
         last = last,
-        onClick = onClick,
+        modifier = Modifier.iosPressScale(pressScale = 0.96f),
+        onClick = {
+            haptics.selection()
+            onClick()
+        },
         leadingContent = {
             PlazaIcon(
                 if (recent.target == SearchTarget.POSTS) PlazaIcons.History else PlazaIcons.PersonSearch,
@@ -1254,12 +1276,16 @@ private fun BoardChip(
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
     FilterChip(
         selected = selected,
-        onClick = onSelect,
+        onClick = {
+            if (!selected) haptics.selection()
+            onSelect()
+        },
         label = { Text(title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
         shape = PlazaChipDefaults.shape,
-        modifier = modifier.height(PlazaChipDefaults.Height),
+        modifier = modifier.height(PlazaChipDefaults.Height).iosPressScale(pressScale = 0.96f),
         horizontalArrangement = Arrangement.Center,
         // Inside the sheet's card, so the inset tone: the raised one is the card's own white.
         colors = PlazaChipDefaults.filterChipColors(inCard = true),
@@ -1273,10 +1299,15 @@ private fun SortSegments(
     selected: FeedSort,
     onSelect: (FeedSort) -> Unit,
 ) {
+    val haptics = rememberPlatformHaptics()
     ChoiceSegments(
+        modifier = Modifier.iosPressScale(pressScale = 0.96f),
         labels = FeedSortOrder.map { stringResource(it.labelRes()) },
         selectedIndex = FeedSortOrder.indexOf(selected),
-        onSelect = { onSelect(FeedSortOrder[it]) },
+        onSelect = {
+            if (FeedSortOrder[it] != selected) haptics.selection()
+            onSelect(FeedSortOrder[it])
+        },
     )
 }
 

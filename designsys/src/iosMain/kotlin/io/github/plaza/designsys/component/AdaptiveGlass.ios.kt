@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -27,6 +28,7 @@ import androidx.compose.ui.viewinterop.rememberUIKitInteropRemeasureRequester
 import io.github.plaza.designsys.nativeglass.plaza_glass_button_configuration
 import io.github.plaza.designsys.nativeglass.plaza_glass_effect
 import io.github.plaza.designsys.nativeglass.plaza_set_glass_capsule
+import io.github.plaza.designsys.theme.LocalLiquidGlassTint
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaFontScale
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -91,6 +93,17 @@ private val NativeGlassInterop = UIKitInteropProperties(
     placedAsOverlay = true,
 )
 
+private data class GlassTint(val clear: Boolean, val surface: Color)
+
+@Composable
+private fun currentGlassTint(): GlassTint {
+    val tint = LocalLiquidGlassTint.current.coerceIn(0f, 1f)
+    val clear = tint < 0.35f
+    val alpha = if (clear) 0.08f * tint / 0.35f else 0.08f + 0.50f * (tint - 0.35f) / 0.65f
+    val surface = if (LocalPlazaDarkTheme.current) Color(0xFF242426) else Color.White
+    return GlassTint(clear, surface.copy(alpha = alpha))
+}
+
 @Composable
 actual fun AdaptiveGlassButton(
     action: GlassAction,
@@ -111,6 +124,12 @@ actual fun AdaptiveGlassButton(
         else -> colors.primary
     }
     val scale = LocalPlazaFontScale.current
+    val glass = if (nativeGlassAvailable && !action.quietPill && !action.wordmark) currentGlassTint() else null
+    val background = when {
+        glass == null -> fillColor
+        action.prominent -> glass.surface.compositeOver(fillColor.copy(alpha = 0.25f))
+        else -> glass.surface
+    }
     val host = remember { NativeGlassButtonHost(action) }
     val clipHost = remember(host) { NativeClipContainer(host.view) }
     val remeasure = rememberUIKitInteropRemeasureRequester()
@@ -120,7 +139,7 @@ actual fun AdaptiveGlassButton(
             modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
             properties = NativeGlassInterop,
             update = {
-                host.update(action, foreground.toUIColor(), dark, scale, fillColor.toUIColor(), floating)
+                host.update(action, foreground.toUIColor(), dark, scale, background.toUIColor(), floating, clear = glass?.clear == true)
                 remeasure.requestRemeasure()
             },
             onRelease = { host.dispose() },
@@ -145,7 +164,7 @@ actual fun AdaptiveGlassToolbar(
     val clipHost = remember(host) { NativeClipContainer(host.view) }
     val accent = MaterialTheme.colorScheme.primary
     val foreground = MaterialTheme.colorScheme.onSurfaceVariant
-    val surface = LocalPlazaLayers.current.raised.copy(alpha = if (dark) 0.50f else 0.65f)
+    val glass = currentGlassTint()
     val remeasure = rememberUIKitInteropRemeasureRequester()
     AnimatedGlassSize(modifier = modifier) { sizeModifier ->
         UIKitView(
@@ -153,7 +172,7 @@ actual fun AdaptiveGlassToolbar(
             modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
             properties = NativeGlassInterop,
             update = {
-                host.update(actions, foreground.toUIColor(), accent.toUIColor(), surface, dark, scale)
+                host.update(actions, foreground.toUIColor(), accent.toUIColor(), glass.surface, dark, scale, clear = glass.clear)
                 remeasure.requestRemeasure()
             },
             onRelease = { host.dispose() },
@@ -228,7 +247,7 @@ actual fun AdaptiveGlassTopBar(
             } else if (subtitle != null) {
                 item.titleView = subtitledTitleView(title, subtitle, foreground.toUIColor(), scale)
             }
-            item.leftBarButtonItem = back?.barItem { currentBack }
+            item.leftBarButtonItem = back?.barItem(isBack = true) { currentBack }
             val anchor = WeakReference<UIView>(bar)
             item.rightBarButtonItems = actions.asReversed().map { action ->
                 action.barItem(anchor) { currentActions.firstOrNull { it.label == action.label } }
@@ -279,6 +298,7 @@ actual fun AdaptiveGlassNotice(
     val dark = LocalPlazaDarkTheme.current
     val accent = MaterialTheme.colorScheme.primary
     val scale = LocalPlazaFontScale.current
+    val glass = currentGlassTint()
     val host = remember { NativeGlassNoticeHost() }
     val clipHost = remember(host) { NativeClipContainer(host.view) }
     LaunchedEffect(message) { UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message) }
@@ -288,7 +308,7 @@ actual fun AdaptiveGlassNotice(
         modifier = modifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
         properties = NativeGlassInterop,
         update = {
-            host.update(message, action, dismissAction, accent.toUIColor(), dark, scale)
+            host.update(message, action, dismissAction, accent.toUIColor(), dark, scale, glass.surface, glass.clear)
             remeasure.requestRemeasure()
         },
         onRelease = { host.dispose() },
@@ -299,7 +319,7 @@ actual fun AdaptiveGlassNotice(
 internal class NativeGlassButtonHost(
     initial: GlassAction,
     private val grouped: Boolean = false,
-    private val glassConfiguration: (Boolean) -> UIButtonConfiguration? = { plaza_glass_button_configuration(it) },
+    private val glassConfiguration: (Boolean, Boolean) -> UIButtonConfiguration? = ::plaza_glass_button_configuration,
 ) {
     private val state = NativeGlassActionState(initial)
     private val focus = NativeMenuFocus()
@@ -352,6 +372,7 @@ internal class NativeGlassButtonHost(
         // Material's dark primary is a pale tone made for text; filled behind white glass it glows.
         fillColor: UIColor = accent,
         floating: Boolean = false,
+        clear: Boolean = false,
     ) {
         state.action = action
         view.overrideUserInterfaceStyle = interfaceStyle(dark)
@@ -367,7 +388,11 @@ internal class NativeGlassButtonHost(
             }
             action.wordmark -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = UIColor.labelColor }
             grouped -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = accent }
-            else -> glassConfiguration(action.prominent) ?: materialButtonConfiguration(action.prominent, floating)
+            else -> glassConfiguration(action.prominent, clear)?.apply {
+                baseBackgroundColor = fillColor
+            } ?: materialButtonConfiguration(action.prominent, floating).apply {
+                if (action.prominent) baseBackgroundColor = fillColor
+            }
         }.apply {
             if (action.compact) buttonSize = UIButtonConfigurationSize.UIButtonConfigurationSizeSmall
             title = action.title
@@ -406,7 +431,6 @@ internal class NativeGlassButtonHost(
                         UIFontMetrics.defaultMetrics.scaledFontForFont(UIFont.systemFontOfSize(10.0 * scale))
                     )
             }
-            if (!grouped && action.prominent) baseBackgroundColor = fillColor
             titleTextAttributesTransformer = { attributes ->
                 val font = if (action.wordmark) {
                     UIFont.systemFontOfSize(22.0 * scale, weight = platform.UIKit.UIFontWeightHeavy)
@@ -448,7 +472,8 @@ private class NativeGlassActionState(var action: GlassAction) {
 }
 
 internal class NativeGlassToolbarHost(private val vertical: Boolean) {
-    val view = floatingMaterialView(interactive = true, maximumRadius = 0.0)
+    private val material = FloatingGlassMaterial(interactive = true, maximumRadius = 0.0)
+    val view = material.view
     internal val stack = UIStackView().apply {
         axis = if (vertical) UILayoutConstraintAxisVertical else UILayoutConstraintAxisHorizontal
         spacing = 0.0
@@ -456,7 +481,6 @@ internal class NativeGlassToolbarHost(private val vertical: Boolean) {
     private val buttons = mutableListOf<NativeGlassButtonHost>()
     private val transientOverlays = mutableListOf<UIView>()
     private var hasUpdated = false
-    private var lastEffectKey: Pair<Boolean, Color>? = null
 
     init {
         view.contentView.clipsToBounds = true
@@ -472,15 +496,10 @@ internal class NativeGlassToolbarHost(private val vertical: Boolean) {
         surface: Color,
         dark: Boolean,
         scale: Float,
+        clear: Boolean = false,
     ) {
         view.overrideUserInterfaceStyle = interfaceStyle(dark)
-        // Reassigning a fresh UIGlassEffect on every update restarts iOS 26's materialization
-        // animation and makes the glass capsule blink mid-morph. Only swap when appearance changes.
-        val effectKey = dark to surface
-        if (lastEffectKey != effectKey) {
-            lastEffectKey = effectKey
-            plaza_glass_effect(true, surface.toUIColor())?.let { view.effect = it }
-        }
+        material.update(clear, surface)
         val animate = hasUpdated && view.window != null && !UIAccessibilityIsReduceMotionEnabled()
         hasUpdated = true
 
@@ -571,7 +590,8 @@ internal class NativeGlassToolbarHost(private val vertical: Boolean) {
 }
 
 internal class NativeGlassNoticeHost {
-    val view = floatingMaterialView(maximumRadius = 20.0)
+    private val material = FloatingGlassMaterial(interactive = false, maximumRadius = 20.0)
+    val view = material.view
     private val label = UILabel().apply {
         numberOfLines = 0
         adjustsFontForContentSizeCategory = true
@@ -588,7 +608,11 @@ internal class NativeGlassNoticeHost {
         pin(stack, view.contentView, 12.0)
     }
 
-    fun update(message: String, action: GlassAction?, dismiss: GlassAction?, accent: UIColor, dark: Boolean, scale: Float) {
+    fun update(
+        message: String, action: GlassAction?, dismiss: GlassAction?, accent: UIColor, dark: Boolean, scale: Float,
+        surface: Color = Color.Transparent, clear: Boolean = false,
+    ) {
+        material.update(clear, surface)
         view.overrideUserInterfaceStyle = interfaceStyle(dark)
         label.text = message
         label.textColor = UIColor.labelColor
@@ -617,12 +641,24 @@ internal class NativeGlassNoticeHost {
  * Liquid Glass shaped as a capsule, or with corners up to [maximumRadius], on iOS 26; the system
  * material in the same shape before it, which is what those systems float a control on.
  */
-private fun floatingMaterialView(interactive: Boolean = false, maximumRadius: Double): UIVisualEffectView =
-    plaza_glass_effect(interactive, null)?.let { glass ->
-        UIVisualEffectView(effect = glass).also { plaza_set_glass_capsule(it, maximumRadius) }
-    } ?: MaterialCapsuleView(maximumRadius)
+private class FloatingGlassMaterial(private val interactive: Boolean, maximumRadius: Double) {
+    val view = if (nativeGlassAvailable) {
+        UIVisualEffectView(effect = null).also { plaza_set_glass_capsule(it, maximumRadius) }
+    } else {
+        MaterialCapsuleView(maximumRadius)
+    }
+    private var applied: GlassTint? = null
 
-/** The pre-iOS 26 half of [floatingMaterialView]: `UICornerConfiguration` is iOS 26's, so it rounds by layout. */
+    fun update(clear: Boolean, surface: Color) {
+        if (!nativeGlassAvailable) return
+        val next = GlassTint(clear, surface)
+        if (applied == next) return
+        applied = next
+        view.effect = plaza_glass_effect(interactive, clear, surface.takeIf { it.alpha > 0f }?.toUIColor())
+    }
+}
+
+/** The pre-iOS 26 half of [FloatingGlassMaterial]: `UICornerConfiguration` is iOS 26's, so it rounds by layout. */
 private class MaterialCapsuleView(private val maximumRadius: Double) : UIVisualEffectView(effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleSystemMaterial)) {
     init {
         clipsToBounds = true
@@ -724,12 +760,19 @@ private fun pinToolbarStack(child: UIView, parent: UIView, inset: Double, vertic
 
 private fun GlassAction.barItem(
     anchor: WeakReference<UIView>? = null,
+    isBack: Boolean = false,
     current: () -> GlassAction?,
 ): UIBarButtonItem {
     val nativeMenu = menu.takeIf { it.isNotEmpty() }?.let { items ->
         UIMenu.menuWithTitle(
             title = menuTitle.orEmpty(),
-            children = listOfNotNull(anchor?.let { NativeMenuShield.element(it::get) }) + items.map { item ->
+            children = listOfNotNull(anchor?.let {
+                // UIBarButtonItem has no UIControl menu event. UIKit requests this element on presentation.
+                NativeMenuShield.element {
+                    iosPlatformHaptics.lightTap()
+                    it.get()
+                }
+            }) + items.map { item ->
                 item.uiAction { current()?.menu?.firstOrNull { it.label == item.label && it.enabled }?.onClick?.invoke() }
             },
         )
@@ -737,7 +780,12 @@ private fun GlassAction.barItem(
     return if (nativeMenu != null) {
         UIBarButtonItem(image = symbol?.let { UIImage.systemImageNamed(it) }, menu = nativeMenu)
     } else {
-        UIBarButtonItem(primaryAction = UIAction.actionWithTitle(label, symbol?.let { UIImage.systemImageNamed(it) }, null) { current()?.takeIf { it.enabled && !it.loading }?.onClick?.invoke() })
+        UIBarButtonItem(primaryAction = UIAction.actionWithTitle(label, symbol?.let { UIImage.systemImageNamed(it) }, null) {
+            current()?.takeIf { it.enabled && !it.loading }?.let { action ->
+                if (isBack) iosPlatformHaptics.lightTap()
+                action.onClick()
+            }
+        })
     }.apply {
         enabled = this@barItem.enabled
         accessibilityLabel = label

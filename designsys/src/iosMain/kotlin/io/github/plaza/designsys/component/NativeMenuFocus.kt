@@ -65,7 +65,11 @@ internal class NativeMenuFocus {
 internal fun UIButton.releasesFocusForMenu(focus: NativeMenuFocus) {
     // The handler holds the focus object and not the button: UIAction retains what it captures.
     addAction(
-        UIAction.actionWithHandler { action -> (action?.sender as? UIView)?.let(focus::releaseFor) },
+        UIAction.actionWithHandler { action ->
+            val button = action?.sender as? UIButton ?: return@actionWithHandler
+            focus.releaseFor(button)
+            if (button.showsMenuAsPrimaryAction) iosPlatformHaptics.lightTap()
+        },
         forControlEvents = UIControlEventMenuActionTriggered,
     )
 }

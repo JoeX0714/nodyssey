@@ -84,6 +84,10 @@ import io.github.nodyssey.ui.resources.settings_language_system
 import io.github.nodyssey.ui.resources.settings_language_zh_hans
 import io.github.nodyssey.ui.resources.settings_language_zh_hant
 import io.github.nodyssey.ui.resources.settings_licenses
+import io.github.nodyssey.ui.resources.settings_liquid_glass
+import io.github.nodyssey.ui.resources.settings_liquid_glass_clear
+import io.github.nodyssey.ui.resources.settings_liquid_glass_hint
+import io.github.nodyssey.ui.resources.settings_liquid_glass_tinted
 import io.github.nodyssey.ui.resources.settings_network
 import io.github.nodyssey.ui.resources.settings_network_check_entry
 import io.github.nodyssey.ui.resources.settings_notify_summary_every
@@ -165,6 +169,7 @@ import io.github.plaza.designsys.settings.SettingsSample
 import io.github.plaza.designsys.settings.SettingsSection
 import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
 import io.github.plaza.designsys.theme.PlazaTheme
+import io.github.plaza.designsys.theme.nativeGlassAvailable
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -219,6 +224,8 @@ fun SettingsRoute(
         onDisplayDensityChange = viewModel::setDisplayDensity,
         onScrollDampingChange = viewModel::setScrollDamping,
         onFontScaleChange = viewModel::setFontScale,
+        onLiquidGlassTintPreview = viewModel::previewLiquidGlassTint,
+        onLiquidGlassTintChange = viewModel::setLiquidGlassTint,
         onStickerUniformSizeChange = viewModel::setStickerUniformSize,
         onStickerSizeChange = viewModel::setStickerSize,
         onSearchAvatarChange = viewModel::setSearchAvatarEnabled,
@@ -300,6 +307,8 @@ fun SettingsScreen(
     onSearchAvatarSizeChange: (Int) -> Unit = {},
     backgroundPollingSupported: Boolean = platformHasBackgroundNotificationPolling,
     updateChecksSupported: Boolean = platformHasUpdateChecks,
+    onLiquidGlassTintPreview: (Float) -> Unit = {},
+    onLiquidGlassTintChange: (Float) -> Unit = {},
 ) {
     val settings = state.settings
     var bodyFontSize by remember(settings.fontScale) {
@@ -321,6 +330,33 @@ fun SettingsScreen(
         // The link summarizes the colour and style on the separate 主题 page. Keep it visible when e-ink
         // takes over so the stored settings are still easy to find when e-ink is turned off.
         add(themeSettingsLink(settings, onClick = onOpenTheme))
+        if (nativeGlassAvailable && !settings.einkMode) {
+            var tint by remember(settings.liquidGlassTint) { mutableFloatStateOf(settings.liquidGlassTint) }
+            add(
+                SettingsItem.Slider(
+                    key = "liquid-glass",
+                    title = stringResource(Res.string.settings_liquid_glass),
+                    description = stringResource(Res.string.settings_liquid_glass_hint),
+                    value = tint,
+                    range = 0f..1f,
+                    steps = 0,
+                    valueLabel = stringResource(
+                        when {
+                            tint < 0.35f -> Res.string.settings_liquid_glass_clear
+                            tint < 0.65f -> Res.string.settings_display_density_standard
+                            else -> Res.string.settings_liquid_glass_tinted
+                        },
+                    ),
+                    minSymbol = "square.on.square",
+                    maxSymbol = "square.fill.on.square.fill",
+                    onValueChange = {
+                        tint = it
+                        onLiquidGlassTintPreview(it)
+                    },
+                    onValueChangeFinished = { onLiquidGlassTintChange(tint) },
+                ),
+            )
+        }
 
         // Keep the override below the controls it disables so readers see their stored settings first.
         add(

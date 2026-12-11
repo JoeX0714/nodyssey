@@ -15,9 +15,9 @@ static inline BOOL plaza_native_glass_available(void) {
 }
 
 // Return the old base type so Kotlin never needs to name UIGlassEffect.
-static inline UIVisualEffect * _Nullable plaza_glass_effect(BOOL interactive, UIColor * _Nullable tint) {
+static inline UIVisualEffect * _Nullable plaza_glass_effect(BOOL interactive, BOOL clear, UIColor * _Nullable tint) {
     if (@available(iOS 26.0, *)) {
-        UIGlassEffect *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+        UIGlassEffect *effect = [UIGlassEffect effectWithStyle:clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
         effect.interactive = interactive;
         effect.tintColor = tint;
         return effect;
@@ -25,8 +25,12 @@ static inline UIVisualEffect * _Nullable plaza_glass_effect(BOOL interactive, UI
     return nil;
 }
 
-static inline UIButtonConfiguration * _Nullable plaza_glass_button_configuration(BOOL prominent) {
+static inline UIButtonConfiguration * _Nullable plaza_glass_button_configuration(BOOL prominent, BOOL clear) {
     if (@available(iOS 26.0, *)) {
+        if (clear) {
+            return prominent ? [UIButtonConfiguration prominentClearGlassButtonConfiguration]
+                             : [UIButtonConfiguration clearGlassButtonConfiguration];
+        }
         return prominent ? [UIButtonConfiguration prominentGlassButtonConfiguration]
                          : [UIButtonConfiguration glassButtonConfiguration];
     }

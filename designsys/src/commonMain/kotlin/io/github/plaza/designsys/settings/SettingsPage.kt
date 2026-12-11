@@ -173,6 +173,8 @@ sealed interface SettingsItem {
         override val icon: ImageVector? = null,
         override val enabled: Boolean = true,
         override val testTag: String? = null,
+        val minSymbol: String? = null,
+        val maxSymbol: String? = null,
     ) : SettingsItem
 
     /** A row that opens something — another page, or somewhere off this one. */

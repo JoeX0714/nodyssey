@@ -22,6 +22,7 @@ import androidx.compose.ui.viewinterop.UIKitView
 import io.github.plaza.designsys.component.NativeMenuFocus
 import io.github.plaza.designsys.component.SfSymbolByIconName
 import io.github.plaza.designsys.component.interfaceStyle
+import io.github.plaza.designsys.component.iosPlatformHaptics
 import io.github.plaza.designsys.component.releasesFocusForMenu
 import io.github.plaza.designsys.component.toUIColor
 import io.github.plaza.designsys.theme.LocalEinkMode
@@ -66,6 +67,7 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIContentSizeCategoryIsAccessibilityCategory
 import platform.UIKit.UIControlContentHorizontalAlignmentLeading
 import platform.UIKit.UIControlEventEditingChanged
+import platform.UIKit.UIControlEventTouchCancel
 import platform.UIKit.UIControlEventTouchUpInside
 import platform.UIKit.UIControlEventTouchUpOutside
 import platform.UIKit.UIControlEventValueChanged
@@ -507,7 +509,9 @@ private const val ROW_ICON_SIZE = 22.0
 private const val ROW_ICON_SPACING = 12.0
 
 /** The newest description of a row. UIAction handlers read it at the tap rather than capturing an old one. */
-private class NativeSettingsRowState(var item: SettingsItem)
+private class NativeSettingsRowState(var item: SettingsItem) {
+    var lastSliderValue = (item as? SettingsItem.Slider)?.value ?: 0f
+}
 
 private fun stack(views: List<UIView>, vertical: Boolean, spacing: Double): UIStackView =
     UIStackView(arrangedSubviews = views).apply {
@@ -571,7 +575,10 @@ private class NativeSettingsRow(
                             UIAction.actionWithHandler { action ->
                                 val toggle = rowState.item as? SettingsItem.Toggle ?: return@actionWithHandler
                                 val on = (action?.sender as? UISwitch)?.on ?: !toggle.checked
-                                if (toggle.enabled) toggle.onCheckedChange(on)
+                                if (toggle.enabled && on != toggle.checked) {
+                                    iosPlatformHaptics.selection()
+                                    toggle.onCheckedChange(on)
+                                }
                             },
                             forControlEvents = UIControlEventValueChanged,
                         )
@@ -773,7 +780,10 @@ private class NativeSettingsRow(
                     UIAction.actionWithHandler { action ->
                         val choice = rowState.item as? SettingsItem.Choice ?: return@actionWithHandler
                         val index = (action?.sender as? UISegmentedControl)?.selectedSegmentIndex?.toInt() ?: return@actionWithHandler
-                        if (choice.enabled && index >= 0) choice.onSelect(index)
+                        if (choice.enabled && choice.options.getOrNull(index)?.enabled == true && index != choice.selectedIndex) {
+                            iosPlatformHaptics.selection()
+                            choice.onSelect(index)
+                        }
                     },
                     forControlEvents = UIControlEventValueChanged,
                 )
@@ -822,8 +832,20 @@ private class NativeSettingsRow(
                 addAction(
                     UIAction.actionWithHandler { action ->
                         val item = rowState.item as? SettingsItem.Slider ?: return@actionWithHandler
-                        val raw = (action?.sender as? UISlider)?.value ?: return@actionWithHandler
-                        if (item.enabled) item.onValueChange(snapToSteps(raw, item.range, item.steps))
+                        val control = action?.sender as? UISlider ?: return@actionWithHandler
+                        if (!item.enabled) return@actionWithHandler
+                        val next = snapToSteps(control.value, item.range, item.steps)
+                        val previous = rowState.lastSliderValue
+                        if (next == previous) return@actionWithHandler
+                        val span = item.range.endInclusive - item.range.start
+                        fun tick(value: Float) = ((value - item.range.start) * 10f / span).toInt()
+                        if (item.steps > 0 || next == item.range.start || next == item.range.endInclusive || tick(next) != tick(previous)) {
+                            iosPlatformHaptics.selection()
+                        }
+                        rowState.lastSliderValue = next
+                        item.onValueChange(next)
+                        // VoiceOver adjusts the value without a touch-up event.
+                        if (!control.tracking) item.onValueChangeFinished()
                     },
                     forControlEvents = UIControlEventValueChanged,
                 )
@@ -833,7 +855,7 @@ private class NativeSettingsRow(
                         (action?.sender as? UISlider)?.let { it.setValue(snapToSteps(it.value, item.range, item.steps), animated = true) }
                         if (item.enabled) item.onValueChangeFinished()
                     },
-                    forControlEvents = UIControlEventTouchUpInside or UIControlEventTouchUpOutside,
+                    forControlEvents = UIControlEventTouchUpInside or UIControlEventTouchUpOutside or UIControlEventTouchCancel,
                 )
             }
         val sample = multilineLabel()
@@ -864,6 +886,18 @@ private class NativeSettingsRow(
 
     /** Applies [item] in place; true when the text changed and the row may need another height. */
     fun update(item: SettingsItem, palette: NativeSettingsPalette): Boolean {
+        if (item is SettingsItem.Slider) {
+            val previous = state.item as? SettingsItem.Slider
+            slider?.let { control ->
+                if (previous?.minSymbol != item.minSymbol || (item.minSymbol != null && control.minimumValueImage == null)) {
+                    control.minimumValueImage = item.minSymbol?.let { UIImage.systemImageNamed(it) }
+                }
+                if (previous?.maxSymbol != item.maxSymbol || (item.maxSymbol != null && control.maximumValueImage == null)) {
+                    control.maximumValueImage = item.maxSymbol?.let { UIImage.systemImageNamed(it) }
+                }
+                if (!control.tracking) state.lastSliderValue = item.value
+            }
+        }
         state.item = item
         cell.backgroundColor = palette.card
         val iconName = if (showIcon) item.icon?.name else null
@@ -1022,7 +1056,7 @@ private class NativeSettingsRow(
             val sample = item.sample
             val nextText = sample?.text
             val nextSize = sample?.fontSizeSp?.toDouble()
-            if (label.text != nextText || label.font.pointSize != nextSize) resized = true
+            if (label.text != nextText || (nextSize != null && label.font.pointSize != nextSize)) resized = true
             label.text = nextText
             label.hidden = sample == null
             label.textColor = secondaryColor
@@ -1076,7 +1110,11 @@ private class NativeSettingsRow(
                         UIImage.systemImageNamed("circle.fill")?.imageWithTintColor(colour.toUIColor(), renderingMode = UIImageRenderingMode.UIImageRenderingModeAlwaysOriginal)
                     }
                     UIAction.actionWithTitle(option.label, image = swatch, identifier = null) {
-                        (rowState.item as? SettingsItem.Choice)?.takeIf { it.enabled && it.options.getOrNull(index)?.enabled == true }?.onSelect?.invoke(index)
+                        val current = rowState.item as? SettingsItem.Choice
+                        if (current != null && current.enabled && current.options.getOrNull(index)?.enabled == true) {
+                            if (index != current.selectedIndex) iosPlatformHaptics.selection()
+                            current.onSelect(index)
+                        }
                     }.apply {
                         if (!option.enabled) attributes = UIMenuElementAttributesDisabled
                         state =

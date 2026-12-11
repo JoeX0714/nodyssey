@@ -41,6 +41,7 @@ import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.theme.LocalReducedMotion
 import io.github.plaza.designsys.theme.LocalEinkMode
+import io.github.plaza.designsys.theme.LocalLiquidGlassTint
 import io.github.plaza.designsys.theme.LocalFrostedGlass
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalOneHandMode
@@ -123,6 +124,7 @@ actual fun AdaptiveModalSheet(
     val latestLayers by rememberUpdatedState(layers)
     val latestExtraColors by rememberUpdatedState(extraColors)
     val latestDark by rememberUpdatedState(dark)
+    val latestGlassTint by rememberUpdatedState(LocalLiquidGlassTint.current)
     val latestFontScale by rememberUpdatedState(fontScale)
     val latestOneHandMode by rememberUpdatedState(oneHandMode)
     val latestOneHandModeAvailable by rememberUpdatedState(oneHandModeAvailable)
@@ -178,6 +180,7 @@ actual fun AdaptiveModalSheet(
                         LocalPlazaLayers provides latestLayers,
                         LocalPlazaExtraColors provides latestExtraColors,
                         LocalPlazaDarkTheme provides latestDark,
+                        LocalLiquidGlassTint provides latestGlassTint,
                         LocalPlazaFontScale provides latestFontScale,
                         LocalOneHandMode provides latestOneHandMode,
                         LocalOneHandModeAvailable provides latestOneHandModeAvailable,
