@@ -1540,9 +1540,10 @@ private fun SortButton(
         action = GlassAction(
             label = if (inBoardStrip) "$sortLabel, ${sortLabels.getValue(sort)}" else sortLabel,
             onClick = {},
-            symbol = "arrow.up.arrow.down",
+            symbol = if (inBoardStrip) "line.3.horizontal.decrease" else "arrow.up.arrow.down",
             title = null,
             compact = inBoardStrip,
+            quietPill = inBoardStrip,
             menu = sortMenuActions(sort, sortLabels::getValue, ::select),
         ),
         modifier = if (inBoardStrip) Modifier.fillMaxSize() else Modifier.size(HeaderControlHeight),

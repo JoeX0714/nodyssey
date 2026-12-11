@@ -24,6 +24,8 @@ data class GlassAction(
     val badge: Boolean = false,
     /** Large plain site title in the iPhone home header. */
     val wordmark: Boolean = false,
+    /** A filled capsule matching the neighbouring board control. */
+    val quietPill: Boolean = false,
 )
 
 data class GlassMenuAction(

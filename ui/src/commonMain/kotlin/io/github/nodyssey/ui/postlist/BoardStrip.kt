@@ -383,6 +383,8 @@ private fun BoardToggle(
     onClick: () -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
+    val rounded = nativeControls && LocalDetachedSearchTab.current && !LocalCompactCards.current
+    val shape = if (rounded) CircleShape else PillShape
     val haptics = rememberPlatformHaptics()
     FilledTonalIconButton(
         onClick = {
@@ -391,8 +393,8 @@ private fun BoardToggle(
         },
         // 墨水屏 draws the raised tone as the page's own paper, and the outline is all that shows a
         // key there.
-        modifier = Modifier.size(width = ToggleWidth, height = PillHeight).iosPressScale(pressScale = 0.92f, immediate = true).cardBorder(layers, PillShape),
-        shape = PillShape,
+        modifier = Modifier.size(width = ToggleWidth, height = PillHeight).iosPressScale(pressScale = 0.92f, immediate = true).cardBorder(layers, shape),
+        shape = shape,
         colors =
         IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = layers.raised,
@@ -415,7 +417,7 @@ private fun BoardToggle(
                 imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription =
                 stringResource(if (isExpanded) Res.string.action_hide_all_boards else Res.string.action_show_all_boards),
-                modifier = Modifier.size(ToggleIconSize),
+                modifier = Modifier.size(if (rounded) 16.dp else ToggleIconSize),
             )
         }
     }

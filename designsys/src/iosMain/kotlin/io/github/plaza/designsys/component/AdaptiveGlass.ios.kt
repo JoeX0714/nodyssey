@@ -34,6 +34,7 @@ import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.nativeGlassAvailable
 import kotlinx.cinterop.useContents
 import platform.QuartzCore.kCACornerCurveContinuous
+import platform.UIKit.NSDirectionalEdgeInsetsMake
 import platform.UIKit.NSDirectionalRectEdgeLeading
 import platform.UIKit.NSDirectionalRectEdgeTrailing
 import platform.UIKit.NSLayoutConstraint
@@ -56,6 +57,9 @@ import platform.UIKit.UIFont
 import platform.UIKit.UIFontMetrics
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageSymbolConfiguration
+import platform.UIKit.UIImageSymbolWeightMedium
+import platform.UIKit.UIImageSymbolWeightRegular
+import platform.UIKit.UIImageSymbolWeightSemibold
 import platform.UIKit.UILabel
 import platform.UIKit.UILayoutConstraintAxisHorizontal
 import platform.UIKit.UILayoutConstraintAxisVertical
@@ -99,8 +103,13 @@ actual fun AdaptiveGlassButton(
         return
     }
     val dark = LocalPlazaDarkTheme.current
-    val accent = MaterialTheme.colorScheme.primary
-    val prominentBackground = if (dark) MaterialTheme.colorScheme.primaryContainer else accent
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (action.quietPill) colors.onSurface else colors.primary
+    val fillColor = when {
+        action.quietPill -> LocalPlazaLayers.current.raised
+        dark -> colors.primaryContainer
+        else -> colors.primary
+    }
     val scale = LocalPlazaFontScale.current
     val host = remember { NativeGlassButtonHost(action) }
     val clipHost = remember(host) { NativeClipContainer(host.view) }
@@ -111,7 +120,7 @@ actual fun AdaptiveGlassButton(
             modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
             properties = NativeGlassInterop,
             update = {
-                host.update(action, accent.toUIColor(), dark, scale, prominentBackground.toUIColor(), floating)
+                host.update(action, foreground.toUIColor(), dark, scale, fillColor.toUIColor(), floating)
                 remeasure.requestRemeasure()
             },
             onRelease = { host.dispose() },
@@ -341,7 +350,7 @@ internal class NativeGlassButtonHost(
         dark: Boolean,
         scale: Float,
         // Material's dark primary is a pale tone made for text; filled behind white glass it glows.
-        prominentBackground: UIColor = accent,
+        fillColor: UIColor = accent,
         floating: Boolean = false,
     ) {
         state.action = action
@@ -350,6 +359,12 @@ internal class NativeGlassButtonHost(
         view.enabled = action.enabled && !action.loading
         view.accessibilityLabel = action.label
         view.configuration = when {
+            action.quietPill -> UIButtonConfiguration.filledButtonConfiguration().apply {
+                cornerStyle = UIButtonConfigurationCornerStyleCapsule
+                baseBackgroundColor = fillColor
+                baseForegroundColor = accent
+                contentInsets = NSDirectionalEdgeInsetsMake(0.0, 0.0, 0.0, 0.0)
+            }
             action.wordmark -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = UIColor.labelColor }
             grouped -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = accent }
             else -> glassConfiguration(action.prominent) ?: materialButtonConfiguration(action.prominent, floating)
@@ -365,17 +380,17 @@ internal class NativeGlassButtonHost(
             // transformers below; this is especially visible in a narrow vertical page rail.
             preferredSymbolConfigurationForImage = UIImageSymbolConfiguration.configurationWithPointSize(
                 (
-                    if (pullDown) {
-                        13.0
-                    } else if (action.compact) {
-                        16.0
-                    } else if (grouped) {
-                        17.0
-                    } else {
-                        17.0
+                    when {
+                        action.quietPill || pullDown -> 13.0
+                        action.compact -> 16.0
+                        else -> 17.0
                     }
                     ) * scale,
-                weight = if (pullDown) platform.UIKit.UIImageSymbolWeightSemibold else platform.UIKit.UIImageSymbolWeightRegular,
+                weight = when {
+                    action.quietPill -> UIImageSymbolWeightMedium
+                    pullDown -> UIImageSymbolWeightSemibold
+                    else -> UIImageSymbolWeightRegular
+                },
             )
             // Clip rather than ellipsis on icon+title prominent pills (e.g. PlazaExtendedFab) so
             // expanding from a circle does not flash "..." mid-flight.
@@ -391,7 +406,7 @@ internal class NativeGlassButtonHost(
                         UIFontMetrics.defaultMetrics.scaledFontForFont(UIFont.systemFontOfSize(10.0 * scale))
                     )
             }
-            if (!grouped && action.prominent) baseBackgroundColor = prominentBackground
+            if (!grouped && action.prominent) baseBackgroundColor = fillColor
             titleTextAttributesTransformer = { attributes ->
                 val font = if (action.wordmark) {
                     UIFont.systemFontOfSize(22.0 * scale, weight = platform.UIKit.UIFontWeightHeavy)

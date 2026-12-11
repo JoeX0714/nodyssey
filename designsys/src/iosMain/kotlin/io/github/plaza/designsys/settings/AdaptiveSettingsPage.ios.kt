@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -98,6 +97,7 @@ import platform.UIKit.UINavigationItem
 import platform.UIKit.UINavigationItemBackButtonDisplayModeMinimal
 import platform.UIKit.UIReturnKeyType
 import platform.UIKit.UIScrollView
+import platform.UIKit.UIScrollViewContentInsetAdjustmentBehavior
 import platform.UIKit.UISegmentedControl
 import platform.UIKit.UISlider
 import platform.UIKit.UIStackView
@@ -174,17 +174,15 @@ actual fun AdaptiveSettingsPage(
             largeText = largeText,
         )
     val readableSpec = LocalReadableWidthSpec.current
+    val statusBarTopDp = with(LocalDensity.current) {
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Top).getTop(this).toDp().value.toDouble()
+    }
     val host = remember { NativeSettingsPageHost() }
     UIKitView(
         factory = { host.view },
-        // The interop view can receive a zero UIKit top inset even under the status bar.
-        modifier =
-        modifier
-            .fillMaxSize()
-            .background(pageColor)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+        modifier = modifier.fillMaxSize().background(pageColor),
         properties = SettingsPageInterop,
-        update = { host.update(page, onBack, palette, readableSpec) },
+        update = { host.update(page, onBack, palette, readableSpec, topInset = statusBarTopDp) },
         onRelease = { host.dispose() },
     )
 }
@@ -248,6 +246,7 @@ internal class NativeSettingsPageHost {
     private val titleItem = UINavigationItem(title = "")
     private val rows = mutableMapOf<String, NativeSettingsRow>()
     private val focus = NativeMenuFocus()
+    private val barTopConstraint = bar.topAnchor.constraintEqualToAnchor(view.topAnchor)
     private val barLeadingConstraint = bar.leadingAnchor.constraintEqualToAnchor(view.leadingAnchor)
     private val barTrailingConstraint = bar.trailingAnchor.constraintEqualToAnchor(view.trailingAnchor)
     private val tableLeadingConstraint = table.leadingAnchor.constraintEqualToAnchor(view.leadingAnchor)
@@ -256,6 +255,7 @@ internal class NativeSettingsPageHost {
     private var shape: List<SettingsSectionShape>? = null
     private var palette: NativeSettingsPalette? = null
     private var readableSpec: ReadableWidthSpec = ReadableWidthSpec.Default
+    private var topInset = 0.0
     private var showRowIcons = false
     private var scrolled = false
     private var keyboardObserver: Any? = null
@@ -270,6 +270,7 @@ internal class NativeSettingsPageHost {
         table.dataSource = source
         table.delegate = source
         table.cellLayoutMarginsFollowReadableWidth = true
+        table.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentBehavior.UIScrollViewContentInsetAdjustmentAlways
         state.onScroll = ::onScroll
         barBackdrop.userInteractionEnabled = false
         view.addSubview(table)
@@ -284,16 +285,19 @@ internal class NativeSettingsPageHost {
                 barBackdrop.leadingAnchor.constraintEqualToAnchor(view.leadingAnchor),
                 barBackdrop.trailingAnchor.constraintEqualToAnchor(view.trailingAnchor),
                 barBackdrop.bottomAnchor.constraintEqualToAnchor(bar.bottomAnchor),
-                bar.topAnchor.constraintEqualToAnchor(view.safeAreaLayoutGuide.topAnchor),
+                barTopConstraint,
                 barLeadingConstraint,
                 barTrailingConstraint,
-                table.topAnchor.constraintEqualToAnchor(bar.topAnchor),
+                table.topAnchor.constraintEqualToAnchor(view.topAnchor),
                 tableLeadingConstraint,
                 tableTrailingConstraint,
                 table.bottomAnchor.constraintEqualToAnchor(view.bottomAnchor),
             ),
         )
-        view.onBeforeLayout = { updateColumnInsets(requestLayout = false) }
+        view.onBeforeLayout = {
+            updateBarTop()
+            updateColumnInsets(requestLayout = false)
+        }
         view.onLayout = ::updateTopInset
         keyboardObserver =
             NSNotificationCenter.defaultCenter.addObserverForName(
@@ -318,7 +322,10 @@ internal class NativeSettingsPageHost {
         onBack: () -> Unit,
         palette: NativeSettingsPalette,
         readableSpec: ReadableWidthSpec,
+        topInset: Double = 0.0,
     ) {
+        this.topInset = topInset
+        updateBarTop()
         state.onBack = onBack
         if (readableSpec != this.readableSpec) {
             this.readableSpec = readableSpec
@@ -443,12 +450,18 @@ internal class NativeSettingsPageHost {
         if (changed && requestLayout) view.setNeedsLayout()
     }
 
+    private fun updateBarTop() {
+        val top = maxOf(topInset, view.safeAreaInsets.useContents { top })
+        if (barTopConstraint.constant != top) barTopConstraint.constant = top
+    }
+
     private fun updateTopInset() {
-        val height = bar.bounds.useContents { size.height }
-        if (height == table.contentInset.useContents { top }) return
+        val barBottom = bar.frame.useContents { origin.y + size.height }
+        val desired = (barBottom - table.safeAreaInsets.useContents { top }).coerceAtLeast(0.0)
+        if (desired == table.contentInset.useContents { top }) return
         val wasAtTop = table.contentOffset.useContents { y } <= -table.adjustedContentInset.useContents { top } + 0.5
-        table.contentInset = table.contentInset.useContents { UIEdgeInsetsMake(height, left, bottom, right) }
-        table.scrollIndicatorInsets = table.scrollIndicatorInsets.useContents { UIEdgeInsetsMake(height, left, bottom, right) }
+        table.contentInset = table.contentInset.useContents { UIEdgeInsetsMake(desired, left, bottom, right) }
+        table.scrollIndicatorInsets = table.scrollIndicatorInsets.useContents { UIEdgeInsetsMake(desired, left, bottom, right) }
         if (wasAtTop) {
             val top = table.adjustedContentInset.useContents { top }
             table.setContentOffset(CGPointMake(table.contentOffset.useContents { x }, -top), animated = false)
@@ -461,19 +474,18 @@ internal class NativeSettingsPageHost {
         val next = offset > 0.5
         if (next != scrolled) {
             scrolled = next
-            applyBarAppearance()
+            applyBarAppearance(animated = true)
         }
     }
 
-    private fun applyBarAppearance() {
+    private fun applyBarAppearance(animated: Boolean = false) {
         val palette = palette ?: return
-        barBackdrop.effect =
-            if (scrolled) {
-                // Full-width chrome material so the bar stays centred over the column without a blur seam.
-                UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleSystemChromeMaterial)
-            } else {
-                null
-            }
+        val effect = if (scrolled) UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleSystemThinMaterial) else null
+        if (animated) {
+            UIView.animateWithDuration(0.2) { barBackdrop.effect = effect }
+        } else {
+            barBackdrop.effect = effect
+        }
         val appearance =
             UINavigationBarAppearance().apply {
                 configureWithTransparentBackground()
