@@ -40,3 +40,14 @@ static inline void plaza_set_glass_capsule(UIView * _Nonnull view, double maximu
             : [UICornerConfiguration capsuleConfiguration];
     }
 }
+
+// The shell only sees UIKit types available on its minimum supported version.
+BOOL plaza_install_search_tabs(UITabBarController * _Nonnull bar,
+                               NSArray<UIViewController *> * _Nonnull controllers,
+                               NSArray<NSString *> * _Nonnull identifiers,
+                               UIViewController * _Nonnull searchController,
+                               id<UITabBarControllerDelegate> _Nonnull target, BOOL showSearch);
+void plaza_select_shell_tab(UITabBarController * _Nonnull bar, NSString * _Nonnull identifier);
+void plaza_set_shell_tab_badge(UITabBarController * _Nonnull bar, NSString * _Nonnull identifier,
+                               NSString * _Nullable badge);
+void plaza_show_search_tab(UITabBarController * _Nonnull bar, BOOL visible);

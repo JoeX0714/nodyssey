@@ -1,6 +1,6 @@
 package io.github.plaza.designsys.component
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.theme.LocalPlazaLayers
-import io.github.plaza.designsys.theme.PlazaLayers
+import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.nativeControls
@@ -38,11 +38,16 @@ val LayerCardShape: Shape = RoundedCornerShape(LayerCardRadius)
 /** Supplied from the app density preference; the design system has no dependency on settings. */
 val LocalCompactCards = staticCompositionLocalOf { false }
 
-private val IosStandardCardRadius = 18.dp
+val IosStandardCardRadius = 20.dp
 private val IosStandardCardShape = RoundedCornerShape(IosStandardCardRadius)
 
 internal val defaultCardRadius: Dp
     @Composable get() = if (nativeControls && !LocalCompactCards.current) IosStandardCardRadius else LayerCardRadius
+
+val iosStandardCardBorder: BorderStroke?
+    @Composable get() = if (nativeControls && !LocalCompactCards.current && LocalPlazaDarkTheme.current) {
+        BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.065f))
+    } else null
 
 /** What a card's content is inset by, unless it says otherwise. */
 private val LayerCardPadding = PaddingValues(12.dp)
@@ -85,7 +90,7 @@ fun LayerCard(
                 else -> layers.card
             },
         )
-    val border = layers.cardBorderStroke
+    val border = layers.cardBorderStroke ?: iosStandardCardBorder
     val shadow = Modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(

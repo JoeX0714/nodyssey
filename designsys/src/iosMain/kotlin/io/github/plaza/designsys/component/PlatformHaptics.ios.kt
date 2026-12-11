@@ -45,5 +45,7 @@ private object IosPlatformHaptics : PlatformHaptics {
     }
 }
 
+val iosPlatformHaptics: PlatformHaptics get() = IosPlatformHaptics
+
 @Composable
 actual fun rememberPlatformHaptics(): PlatformHaptics = IosPlatformHaptics

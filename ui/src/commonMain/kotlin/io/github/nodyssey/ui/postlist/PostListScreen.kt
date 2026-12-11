@@ -114,6 +114,7 @@ import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.EmptyFeedState
 import io.github.nodyssey.ui.common.FeedSortOrder
 import io.github.nodyssey.ui.common.JumpDestination
+import io.github.nodyssey.ui.common.LocalDetachedSearchTab
 import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalIosPad
@@ -671,6 +672,7 @@ fun PostListScreen(
      * 管理记录 use, and the reason the control is shared with them rather than written again here.
      */
     var showPageSheet by remember { mutableStateOf(false) }
+    val detachedSearch = nativeControls && LocalDetachedSearchTab.current
     val showPageBar = state.pageBarEnabled && state.totalPages > 1 && posts.itemCount > 0
 
     /*
@@ -780,6 +782,12 @@ fun PostListScreen(
         topBar = { wide ->
             Column {
                 HomeHeader(
+                    onCreatePost = if (detachedSearch) {
+                        {
+                            pressHaptics.mediumTap()
+                            onCreatePost()
+                        }
+                    } else null,
                     sort = currentState.sort,
                     onSortChange = onSortChange,
                     onSearch = onSearch,
@@ -806,6 +814,9 @@ fun PostListScreen(
                     },
                     onBoardClick = onBoardClick,
                     onArrangementChange = onArrangementChange,
+                    trailing = if (detachedSearch) {
+                        { SortButton(currentState.sort, onSortChange, inBoardStrip = true) }
+                    } else null,
                 )
             }
         },
@@ -848,13 +859,15 @@ fun PostListScreen(
                         // Follow the same sticky direction state as the navigation bar. Stopping cannot
                         // briefly flip this value, so the built-in extended-FAB animation gets one stable
                         // target.
-                        PlazaExtendedFab(
-                            text = stringResource(Res.string.action_create_post),
-                            icon = Icons.Default.Edit,
-                            nativeSymbol = "square.and.pencil",
-                            onClick = onCreatePost,
-                            expanded = !navigationBarHidden,
-                        )
+                        if (!detachedSearch) {
+                            PlazaExtendedFab(
+                                text = stringResource(Res.string.action_create_post),
+                                icon = Icons.Default.Edit,
+                                nativeSymbol = "square.and.pencil",
+                                onClick = onCreatePost,
+                                expanded = !navigationBarHidden,
+                            )
+                        }
                     }
                 }
             }
@@ -1305,6 +1318,7 @@ private const val MANUAL_REFRESH_LOADING_GRACE_MILLIS = 3_000L
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeHeader(
+    onCreatePost: (() -> Unit)?,
     sort: FeedSort,
     onSortChange: (FeedSort) -> Unit,
     onSearch: () -> Unit,
@@ -1318,6 +1332,23 @@ private fun HomeHeader(
         scrollBehavior = scrollBehavior,
         modifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets),
     ) {
+        if (onCreatePost != null) {
+            val createLabel = stringResource(Res.string.action_create_post)
+            Row(
+                Modifier.fillMaxWidth().padding(start = Spacing.sm, end = Spacing.md),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SiteSwitcher(account, modifier = Modifier.weight(1f, fill = false), onAccountClick = onAccountClick)
+                AdaptiveGlassButton(
+                    action = GlassAction(createLabel, onCreatePost, symbol = "square.and.pencil"),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    FilledIconButton(onClick = onCreatePost) { PlazaIcon(Icons.Default.Edit, createLabel) }
+                }
+            }
+            return@CollapsingHeader
+        }
         // One shared Layout for both arrangements so crossing the wide breakpoint during an iPad
         // split-pane squeeze repositions SiteSwitcher and SortButton without tearing down and
         // recreating their native UIKit glass views mid-animation.
@@ -1490,6 +1521,7 @@ internal fun sortMenuActions(
 private fun SortButton(
     sort: FeedSort,
     onSortChange: (FeedSort) -> Unit,
+    inBoardStrip: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val haptics = rememberPlatformHaptics()
@@ -1503,12 +1535,14 @@ private fun SortButton(
     val sortLabels = FeedSortOrder.associateWith { stringResource(it.labelRes()) }
     AdaptiveGlassButton(
         action = GlassAction(
-            label = sortLabel,
+            label = if (inBoardStrip) "$sortLabel, ${sortLabels.getValue(sort)}" else sortLabel,
             onClick = {},
-            symbol = "arrow.up.arrow.down",
+            symbol = if (inBoardStrip) "chevron.down" else "arrow.up.arrow.down",
+            title = sortLabels.getValue(sort).takeIf { inBoardStrip },
+            compact = inBoardStrip,
             menu = sortMenuActions(sort, sortLabels::getValue, ::select),
         ),
-        modifier = Modifier.size(HeaderControlHeight),
+        modifier = if (inBoardStrip) Modifier.height(30.dp).widthIn(max = 132.dp) else Modifier.size(HeaderControlHeight),
     ) {
         Box {
             FilledIconButton(
@@ -1583,6 +1617,7 @@ internal fun siteMenuActions(
 private fun SiteSwitcher(
     account: HomeAccount?,
     modifier: Modifier = Modifier,
+    onAccountClick: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val active = ActiveSite.current
@@ -1596,6 +1631,7 @@ private fun SiteSwitcher(
             action = GlassAction(
                 label = "${active.displayName}, $switchLabel",
                 onClick = {},
+                wordmark = onAccountClick != null,
                 symbol = "chevron.down",
                 title = active.displayName,
                 menuTitle = stringResource(Res.string.site_switch_separate_sessions),
@@ -1605,7 +1641,9 @@ private fun SiteSwitcher(
                     nextLaunchLabel = nextLaunchLabel,
                     restartsApp = siteSwitchRestartsApp,
                     onSelect = switchSite,
-                ),
+                ) + listOfNotNull(onAccountClick?.let {
+                    GlassMenuAction(stringResource(Res.string.tab_profile), it, symbol = "person.crop.circle")
+                }),
             ),
             modifier = Modifier.heightIn(min = 44.dp),
         ) {
@@ -1840,7 +1878,7 @@ internal fun PostRow(
         }
         Text(
             text = summary.title,
-            style = postCardTitleStyle(),
+            style = spacing.titleStyle(),
             color = readMarkTitleColor(post.isRead),
             fontWeight = readMarkTitleWeight(post.isRead),
             maxLines = 2,
@@ -1899,8 +1937,12 @@ private fun LastReply(
 
 internal enum class FeedSpacing(val gutter: Dp, val cardGap: Dp, val padding: PaddingValues, val lineGap: Dp) {
     Default(LayerPageGutter, LayerCardGap, PaddingValues(start = 14.dp, end = 14.dp, top = Spacing.md, bottom = 10.dp), 6.dp),
-    IosStandard(12.dp, 8.dp, PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), 8.dp),
+    IosStandard(14.dp, 10.dp, PaddingValues(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 13.dp), 8.dp),
 }
+
+@Composable
+private fun FeedSpacing.titleStyle(): TextStyle =
+    if (this == FeedSpacing.IosStandard) postCardTitleStyle(15.5f, 22f) else postCardTitleStyle()
 
 @Composable
 private fun feedSpacing(): FeedSpacing =
@@ -2205,7 +2247,7 @@ internal fun FeedRowPlaceholder(
         }
         // Each bar centred in a line of the title's own height, so the card stands exactly as tall as
         // the two-line card that replaces it.
-        val titleLine = with(LocalDensity.current) { postCardTitleStyle().lineHeight.toDp() }
+        val titleLine = with(LocalDensity.current) { spacing.titleStyle().lineHeight.toDp() }
         val titleBars: @Composable () -> Unit = {
             listOf(1f, titleFraction).forEach { fraction ->
                 Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {

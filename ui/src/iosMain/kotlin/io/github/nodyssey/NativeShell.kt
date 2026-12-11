@@ -61,6 +61,7 @@ import io.github.nodyssey.ui.common.IosClipboardPostReader
 import io.github.nodyssey.ui.common.ListFabCentreAboveSafeArea
 import io.github.nodyssey.ui.common.LocalBottomBarSafeAreaOverlap
 import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
+import io.github.nodyssey.ui.common.LocalDetachedSearchTab
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.LocalIosPadLandscape
 import io.github.nodyssey.ui.common.LocalIosPadSqueezing
@@ -97,6 +98,8 @@ import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.LocalReadableWidthSpec
 import io.github.plaza.designsys.theme.nativeGlassAvailable
+import io.github.plaza.designsys.component.IosSearchTabs
+import io.github.plaza.designsys.component.iosPlatformHaptics
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.readValue
@@ -432,6 +435,9 @@ private class NativeShell(
 
     // UIKit holds delegates weakly; these fields are what keeps them alive.
     private val tabBarDelegate = TabBarDelegate()
+    private val searchTrigger = UIViewController()
+    private val searchTabs = IosSearchTabs(systemTabs)
+    private val usesSearchTabs: Boolean
     private val navigationDelegates = TopLevelDestination.entries.associateWith { NavigationDelegate(it) }
     private val popGestureDelegates = TopLevelDestination.entries.associateWith { PopGestureDelegate(it) }
     private var foregroundObserver: Any? = null
@@ -489,8 +495,15 @@ private class NativeShell(
                 }
             }
         }
-        systemTabs.delegate = tabBarDelegate
-        systemTabs.setViewControllers(TopLevelDestination.entries.map { navigationControllers.getValue(it) }, animated = false)
+        val destinations = TopLevelDestination.entries
+        val controllers = destinations.map { navigationControllers.getValue(it) }
+        usesSearchTabs = searchTabs.install(
+            controllers, destinations.map { it.name }, searchTrigger, tabBarDelegate, !settings.einkMode,
+        )
+        if (!usesSearchTabs) {
+            systemTabs.delegate = tabBarDelegate
+            systemTabs.setViewControllers(controllers, animated = false)
+        }
         TopLevelDestination.entries.forEach { destination ->
             val navigationController = navigationControllers.getValue(destination)
             navigationController.delegate = navigationDelegates.getValue(destination)
@@ -578,6 +591,7 @@ private class NativeShell(
                                 // view model lives exactly as long as its entry is on the stack — see
                                 // [flushReleases] — and not as long as UIKit keeps the controller around.
                                 LocalViewModelStoreOwner provides owner,
+                                LocalDetachedSearchTab provides (usesSearchTabs && !settings.einkMode),
                                 LocalNativePageActive provides (activePageState === state),
                                 // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
@@ -1287,6 +1301,7 @@ private class NativeShell(
     private fun observeSettings() {
         scope.launch {
             container.settingsRepository.settings.collect { latest ->
+                if (usesSearchTabs && latest.einkMode != settings.einkMode) searchTabs.showSearch(!latest.einkMode)
                 settings = latest
                 refreshListDetailExpanded()
                 // The bars UIKit draws follow the app's own light/dark answer, not only the OS's, the
@@ -1348,8 +1363,10 @@ private class NativeShell(
                 .map { it.counts.all }
                 .distinctUntilChanged()
                 .collect { unread ->
-                    navigationControllers.getValue(TopLevelDestination.NOTIFICATIONS).tabBarItem.badgeValue =
-                        unread.takeIf { it > 0 }?.toString()
+                    val destination = TopLevelDestination.NOTIFICATIONS
+                    val badge = unread.takeIf { it > 0 }?.toString()
+                    if (usesSearchTabs) searchTabs.setBadge(destination.name, badge)
+                    else navigationControllers.getValue(destination).tabBarItem.badgeValue = badge
                 }
         }
         // The Android root refreshes the badge on every resume, because a count grown stale overnight
@@ -1368,7 +1385,8 @@ private class NativeShell(
     private fun selectTab(destination: TopLevelDestination) {
         finishSqueezeForTabSwitch(destination)
         selectedTab = destination
-        systemTabs.selectedIndex = destination.ordinal.toULong()
+        if (usesSearchTabs) searchTabs.select(destination.name)
+        else systemTabs.selectedIndex = destination.ordinal.toULong()
         updateTabBar()
         refreshActivePage()
     }
@@ -1428,10 +1446,21 @@ private class NativeShell(
             tabBarController: UITabBarController,
             shouldSelectViewController: UIViewController,
         ): Boolean {
+            if (shouldSelectViewController == searchTrigger) {
+                val stack = stacks.getValue(selectedTab)
+                if (stack.lastOrNull() !is SearchKey) {
+                    iosPlatformHaptics.lightTap()
+                    stack.add(SearchKey())
+                }
+                return false
+            }
             val destination = destinationOf(shouldSelectViewController) ?: return true
-            if (shouldSelectViewController == tabBarController.selectedViewController &&
-                stacks.getValue(destination).size == 1
-            ) {
+            val reselected = if (usesSearchTabs) {
+                destination == selectedTab
+            } else {
+                shouldSelectViewController == tabBarController.selectedViewController
+            }
+            if (reselected && stacks.getValue(destination).size == 1) {
                 reselectTab(destination)
             }
             return true

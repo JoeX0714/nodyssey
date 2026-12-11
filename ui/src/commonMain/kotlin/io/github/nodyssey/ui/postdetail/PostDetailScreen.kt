@@ -262,6 +262,8 @@ import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
+import io.github.plaza.designsys.component.IosStandardCardRadius
+import io.github.plaza.designsys.component.iosStandardCardBorder
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
@@ -1272,16 +1274,22 @@ private fun Modifier.drawLeadingFloorAccent(color: Color): Modifier =
     }
 
 /**
- * The container one reply sits in for the two layouts added in 1.3.4 — 通栏's full-width row, or
- * 轻卡片's symmetric 16dp card. 原版 does not use this: its floors run flat with the avatar beside
- * the whole reply, so [OriginalCommentRow] draws its own row and hairline.
+ * 通栏 stays full width. In 原版 the list already supplies a page gutter; standard iOS
+ * adds only the remainder of the card inset and uses the card edge to separate floors.
  */
 @Composable
 private fun ReplySurface(
-    cards: Boolean,
+    style: PostReplyStyle,
     highlighted: Boolean,
     content: @Composable () -> Unit,
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val standardIos = nativeControls && !compact
+    if (style == PostReplyStyle.ORIGINAL && !standardIos) {
+        content()
+        return
+    }
+    val cards = style != PostReplyStyle.FLAT
     val layers = LocalPlazaLayers.current
     val scheme = MaterialTheme.colorScheme
     val darkTheme = LocalPlazaDarkTheme.current
@@ -1302,8 +1310,17 @@ private fun ReplySurface(
         animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
         label = "floorHighlightAccent",
     )
-    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
-    val cardGutter = if (compact) LayerPageGutter else 12.dp
+    val cardGutter = when {
+        standardIos && style == PostReplyStyle.ORIGINAL -> 14.dp - LayerPageGutter
+        standardIos -> 14.dp
+        compact -> LayerPageGutter
+        else -> 12.dp
+    }
+    val gap = when {
+        standardIos -> 10.dp
+        compact -> LayerCardGap
+        else -> 9.dp
+    }
     val accentColor = scheme.primary
     Surface(
         modifier =
@@ -1311,7 +1328,7 @@ private fun ReplySurface(
             .padding(
                 start = if (cards) cardGutter else 0.dp,
                 end = if (cards) cardGutter else 0.dp,
-                bottom = if (cards) (if (compact) LayerCardGap else 9.dp) else 0.dp,
+                bottom = if (cards) gap else 0.dp,
             ).fillMaxWidth()
             .then(
                 if (!cards && accentAlpha > 0.01f) {
@@ -1320,10 +1337,15 @@ private fun ReplySurface(
                     Modifier
                 },
             ),
-        shape = if (cards) RoundedCornerShape(16.dp) else RectangleShape,
+        shape = if (cards) RoundedCornerShape(if (standardIos) IosStandardCardRadius else 16.dp) else RectangleShape,
         color = containerColor,
         contentColor = scheme.onSurface,
-        border = if (cards && accentAlpha > 0.01f) BorderStroke(1.dp, accentColor.copy(alpha = accentAlpha)) else null,
+        border = when {
+            !cards -> null
+            accentAlpha > 0.01f -> BorderStroke(1.dp, accentColor.copy(alpha = accentAlpha))
+            standardIos -> iosStandardCardBorder
+            else -> null
+        },
     ) {
         content()
     }
@@ -1645,6 +1667,7 @@ private fun ThreadList(
 ) {
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val originalCard = original && nativeControls && !compact
     LazyColumn(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
@@ -1818,33 +1841,29 @@ private fun ThreadList(
             // below that mirrors the list's order stays one comment, one row.
             if (state.startsNewReplies(index)) NewRepliesDivider()
             val highlighted = highlightedFloor != null && state.matchesFloor(index, highlightedFloor)
-            if (original) {
-                BlockAware(content = comment, revealed = state.showBlockedContent, original = true) {
-                    OriginalCommentRow(
-                        comment = comment,
-                        authorInfo = comment.authorUid?.let(state.replyAuthors::get),
-                        showAuthorAccountInfo = state.showAuthorAccountInfo,
-                        onOpenBrowser = onOpenBrowser,
-                        onImageClick = onImageClick,
-                        onJumpToFloor = onJumpToFloor,
-                        pendingReaction = state.pendingReactionFor(comment),
-                        onReact = { action -> onReact(comment, action) },
-                        onReply = onReply,
-                        onEdit = onEdit,
-                        onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit)) },
-                        onAuthorClick = onAuthorClick,
-                        voteContent = voteContent,
-                        stardustContent = stardustContent,
-                        highlighted = highlighted,
-                        spreadActions = state.replyActionsSpread,
-                    )
-                }
-            } else {
-                ReplySurface(
-                    cards = state.postReplyStyle == PostReplyStyle.CARDS,
-                    highlighted = highlighted,
-                ) {
-                    BlockAware(content = comment, revealed = state.showBlockedContent) {
+            ReplySurface(style = state.postReplyStyle, highlighted = highlighted) {
+                BlockAware(content = comment, revealed = state.showBlockedContent, original = original && !originalCard) {
+                    if (original) {
+                        OriginalCommentRow(
+                            comment = comment,
+                            authorInfo = comment.authorUid?.let(state.replyAuthors::get),
+                            showAuthorAccountInfo = state.showAuthorAccountInfo,
+                            onOpenBrowser = onOpenBrowser,
+                            onImageClick = onImageClick,
+                            onJumpToFloor = onJumpToFloor,
+                            pendingReaction = state.pendingReactionFor(comment),
+                            onReact = { action -> onReact(comment, action) },
+                            onReply = onReply,
+                            onEdit = onEdit,
+                            onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit)) },
+                            onAuthorClick = onAuthorClick,
+                            voteContent = voteContent,
+                            stardustContent = stardustContent,
+                            highlighted = highlighted && !originalCard,
+                            showDivider = !originalCard,
+                            spreadActions = state.replyActionsSpread,
+                        )
+                    } else {
                         CommentRow(
                             comment = comment,
                             authorInfo = comment.authorUid?.let(state.replyAuthors::get),
@@ -2032,7 +2051,9 @@ private fun ThreadHeader(
         }
         Text(
             text = title,
-            style = postCardTitleStyle().hangLeadingPunctuation(title),
+            style = (if (nativeControls && LocalDisplayDensity.current == DisplayDensity.STANDARD) {
+                postCardTitleStyle(20f, 27f).copy(fontWeight = FontWeight.Bold)
+            } else postCardTitleStyle()).hangLeadingPunctuation(title),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier
                 .sharedThreadTitle(postId, origin)
@@ -2171,15 +2192,22 @@ private fun ThreadOpeningPost(
 
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val bodyReveal = Modifier.iosContentFade(body != null)
-    val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
-    val cardGutter = if (compact) LayerPageGutter else 12.dp
-
-    Column(
-        modifier = Modifier
-            .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else cardGutter)
+    val standardIos = nativeControls && !compact
+    val contentInset = when {
+        standardIos -> 18.dp
+        compact -> CompactThreadContentInset
+        else -> ThreadContentInset
+    }
+    val surface = if (standardIos) {
+        Modifier.background(floorBackground(highlighted, threadPageColor(replyStyle)))
+    } else {
+        val cardGutter = if (compact) LayerPageGutter else 12.dp
+        Modifier.padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else cardGutter)
             .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
             .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
-            .fillMaxWidth()
+    }
+    Column(
+        modifier = surface.fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
     ) {
@@ -2341,22 +2369,15 @@ private fun OriginalOpeningPost(
     val blocked = body != null && body.isBlocked && !showBlockedContent && !revealedHere
     val longPress = onMore.takeIf { showOpeningPost && !blocked }
     val opening = remember { OpeningCoordinates() }
-    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val bodyReveal = Modifier.iosContentFade(body != null)
 
-    LayerCard(
+    OriginalOpeningSurface(
         modifier = Modifier
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
-        containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
-        contentPadding = when {
-            compact -> CompactOriginalOpeningPadding
-            nativeControls -> IosOriginalOpeningPadding
-            else -> OriginalOpeningPadding
-        },
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),
-    ) {
+        highlighted = highlighted,
+    ) opening@{
         ThreadHeader(
             title = title,
             postId = postId,
@@ -2372,10 +2393,10 @@ private fun OriginalOpeningPost(
             },
             modifier = Modifier.floorLongPress(longPress),
         )
-        if (!showOpeningPost) return@LayerCard
+        if (!showOpeningPost) return@opening
         if (body != null && blocked) {
             BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
-            return@LayerCard
+            return@opening
         }
 
         Row(
@@ -2412,7 +2433,7 @@ private fun OriginalOpeningPost(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 listOf(0.98f, 0.94f, 0.99f, 0.62f).forEach { SkeletonBar(it, 14.dp) }
             }
-            return@LayerCard
+            return@opening
         }
 
         if (body.nodes.isEmpty()) {
@@ -2499,7 +2520,33 @@ private fun originalReplyBodyStyle(): TextStyle =
  */
 private val OriginalFloorInset = 10.dp
 
-private val IosOriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = Spacing.sm + 2.dp)
+@Composable
+private fun OriginalOpeningSurface(
+    modifier: Modifier,
+    highlighted: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val arrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap)
+    if (nativeControls && !compact) {
+        // The list already supplies LayerPageGutter on each side.
+        val inset = 18.dp - LayerPageGutter
+        Column(
+            modifier.background(floorBackground(highlighted, threadPageColor(PostReplyStyle.ORIGINAL)))
+                .padding(start = inset, end = inset, top = 16.dp, bottom = Spacing.sm + 2.dp),
+            verticalArrangement = arrangement,
+            content = content,
+        )
+    } else {
+        LayerCard(
+            modifier = modifier,
+            containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
+            contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
+            verticalArrangement = arrangement,
+            content = content,
+        )
+    }
+}
 
 private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
 
@@ -2790,6 +2837,7 @@ private fun OriginalCommentRow(
     voteContent: @Composable (Long) -> Unit,
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     highlighted: Boolean,
+    showDivider: Boolean,
     spreadActions: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -2896,7 +2944,7 @@ private fun OriginalCommentRow(
                 )
             }
         }
-        HorizontalDivider(color = floorDividerColor())
+        if (showDivider) HorizontalDivider(color = floorDividerColor())
     }
 }
 

@@ -31,6 +31,11 @@ kotlin {
         target.compilations.getByName("main").cinterops.create("nativeglass") {
             definitionFile.set(layout.projectDirectory.file("src/nativeInterop/cinterop/nativeglass.def"))
             includeDirs(layout.projectDirectory.dir("src/nativeInterop/cinterop").asFile)
+            val searchTabs = layout.projectDirectory.file("src/nativeInterop/cinterop/PlazaSearchTabs.m")
+            // Kotlin/Native 2.4 requires indirect calls when embedding an Objective-C implementation.
+            extraOpts("-Xccall-mode", "indirect", "-Xcompile-source", searchTabs.asFile.absolutePath, "-Xsource-compiler-option", "-fobjc-arc")
+            val processingName = interopProcessingTaskName
+            tasks.matching { it.name == processingName }.configureEach { inputs.file(searchTabs) }
         }
 
         // Like :ui's simulator tests, these binaries link pinned Compose libraries that embed

@@ -350,6 +350,7 @@ internal class NativeGlassButtonHost(
         view.enabled = action.enabled && !action.loading
         view.accessibilityLabel = action.label
         view.configuration = when {
+            action.wordmark -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = UIColor.labelColor }
             grouped -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = accent }
             else -> glassConfiguration(action.prominent) ?: materialButtonConfiguration(action.prominent, floating)
         }.apply {
@@ -392,7 +393,9 @@ internal class NativeGlassButtonHost(
             }
             if (!grouped && action.prominent) baseBackgroundColor = prominentBackground
             titleTextAttributesTransformer = { attributes ->
-                val font = if (action.compact) {
+                val font = if (action.wordmark) {
+                    UIFont.systemFontOfSize(22.0 * scale, weight = platform.UIKit.UIFontWeightHeavy)
+                } else if (action.compact) {
                     UIFont.systemFontOfSize(13.0 * scale, weight = platform.UIKit.UIFontWeightSemibold)
                 } else {
                     UIFont.systemFontOfSize(15.0 * scale)

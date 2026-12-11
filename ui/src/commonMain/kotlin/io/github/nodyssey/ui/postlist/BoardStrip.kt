@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -72,6 +73,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -84,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import io.github.nodyssey.data.Board
+import io.github.nodyssey.ui.common.LocalDetachedSearchTab
+import io.github.plaza.designsys.component.LocalCompactCards
 import io.github.nodyssey.ui.common.boardFamilyColors
 import io.github.nodyssey.ui.common.boardFamilyOf
 import io.github.nodyssey.ui.common.longPressToEdit
@@ -147,6 +152,7 @@ internal fun BoardStrip(
     highlightedSlug: String?,
     onBoardClick: (String?) -> Unit,
     onArrangementChange: (order: List<String>, parked: Set<String>) -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -244,6 +250,8 @@ internal fun BoardStrip(
          * what [BoardFlow] insets — the rows below it run the full width of the screen. While editing
          * the toggle sits in the header instead, and the first row gets its width back.
          */
+        var trailingWidth by remember { mutableStateOf(0.dp) }
+        val reserved = if (trailing == null) 0.dp else trailingWidth + PillGap
         Box(Modifier.fillMaxWidth()) {
             if (expanded) {
                 val slots = if (editing) draft else boards.map { BoardSlot(it, parked = false) }
@@ -252,7 +260,7 @@ internal fun BoardStrip(
                     parkedSlots = slots.filter { it.parked },
                     selectedSlug = highlightedSlug,
                     editing = editing,
-                    firstRowInset = if (editing) 0.dp else ToggleWidth + PillGap,
+                    firstRowInset = if (editing) 0.dp else ToggleWidth + PillGap + reserved,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = Spacing.md, end = ToggleEndInset),
@@ -294,7 +302,7 @@ internal fun BoardStrip(
                         }
                     }
                     // Keep the scrolling row clear of the toggle by the same PillGap between pills.
-                    Spacer(Modifier.width(ToggleSlotWidth))
+                    Spacer(Modifier.width(ToggleSlotWidth + reserved))
                 }
             }
             // The same [PillHeight] band the pills are pinned to, so the button's shape sits on the
@@ -311,7 +319,13 @@ internal fun BoardStrip(
                         .padding(end = ToggleEndInset),
                     contentAlignment = Alignment.Center,
                 ) {
-                    BoardToggle(expanded = expanded, onClick = { expanded = !expanded })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PillGap)) {
+                        if (trailing != null) {
+                            val density = LocalDensity.current
+                            Box(Modifier.onSizeChanged { trailingWidth = with(density) { it.width.toDp() } }) { trailing() }
+                        }
+                        BoardToggle(expanded = expanded, onClick = { expanded = !expanded })
+                    }
                 }
             }
         }
@@ -785,6 +799,7 @@ private fun BoardPill(
     } else {
         colors
     }
+    val rounded = nativeControls && LocalDetachedSearchTab.current && !LocalCompactCards.current
     val parkLabel = stringResource(Res.string.board_park)
     FilterChip(
         selected = selected,
@@ -835,9 +850,9 @@ private fun BoardPill(
 
             else -> null
         },
-        shape = PillShape,
+        shape = if (rounded) CircleShape else PillShape,
         colors = animatedColors,
-        border = PlazaChipDefaults.border(selected),
+        border = if (rounded) null else PlazaChipDefaults.border(selected),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.CenterHorizontally),
         contentPadding = PaddingValues(horizontal = PILL_HORIZONTAL_PADDING),
     )

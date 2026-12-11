@@ -22,6 +22,8 @@ data class GlassAction(
     val compact: Boolean = false,
     /** A red reminder dot on the native button, for what the fallback draws as an update dot. */
     val badge: Boolean = false,
+    /** Large plain site title in the iPhone home header. */
+    val wordmark: Boolean = false,
 )
 
 data class GlassMenuAction(

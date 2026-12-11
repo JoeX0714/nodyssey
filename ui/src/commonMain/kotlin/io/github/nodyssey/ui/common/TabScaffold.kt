@@ -20,6 +20,8 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.ReadableWidthSpec
 import io.github.plaza.designsys.theme.Spacing
 
+internal val LocalDetachedSearchTab = staticCompositionLocalOf { false }
+
 internal val LocalIosPad = staticCompositionLocalOf { false }
 
 /**
