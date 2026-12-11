@@ -2,6 +2,7 @@ package io.github.nodyssey.data
 
 import io.github.nodyssey.data.local.AccountReadMarkEntity
 import io.github.nodyssey.data.local.AccountReadingPositionEntity
+import io.github.nodyssey.data.local.CacheSessionEntity
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadingHistoryAccountEntity
 import io.github.nodyssey.data.local.writeTransaction
@@ -26,6 +27,11 @@ class ReadingHistoryAccounts(
     suspend fun <T> withCurrent(block: suspend () -> T): T = database.writeTransaction {
         currentSession?.invoke()?.let { activate(it.isSignedIn, it.fingerprint) }
         block()
+    }
+
+    internal fun matchesCacheOwner(owner: CacheSessionEntity?): Boolean {
+        val live = currentSession?.invoke() ?: return true
+        return owner != null && live.isSignedIn == owner.authenticated && (!owner.authenticated || live.fingerprint == owner.fingerprint)
     }
 
     suspend fun activateSession(isSignedIn: Boolean, fingerprint: Int) = database.writeTransaction {

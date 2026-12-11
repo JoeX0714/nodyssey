@@ -272,6 +272,7 @@ import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.QuotePreview
 import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.skeletonShimmer
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
@@ -4124,8 +4125,7 @@ private fun FloorHeaderPlaceholder() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(ThreadAvatarSize).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            Modifier.size(ThreadAvatarSize).skeletonShimmer(),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             SkeletonBar(0.35f, 12.dp)

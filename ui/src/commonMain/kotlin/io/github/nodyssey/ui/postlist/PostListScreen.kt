@@ -200,6 +200,7 @@ import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PrefetchAvatars
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.skeletonShimmer
 import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberPlatformHaptics
@@ -216,7 +217,12 @@ import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -244,6 +250,7 @@ fun PostListRoute(
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
     reselectRequests: Int = 0,
+    onPrefetchPost: (suspend (Long, Boolean) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     PostListScreen(
@@ -270,6 +277,7 @@ fun PostListRoute(
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
+        onPrefetchPost = onPrefetchPost,
     )
 }
 
@@ -327,6 +335,7 @@ fun PostListScreen(
      * lets two taps in a row read as two requests without the host having to clear a flag afterwards.
      */
     reselectRequests: Int = 0,
+    onPrefetchPost: (suspend (Long, Boolean) -> Unit)? = null,
 ) {
     /*
      * 左右滑动切换板块.
@@ -871,16 +880,36 @@ fun PostListScreen(
             ) { index ->
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
                 val boardPosts = postsFor(board.slug)
+                val active = index == pagerState.settledPage && !pagerState.isScrollInProgress
+                val boardList = feedStates.listState(board.slug, state.sort)
+                val idleScope = if (nativeControls && active && onPrefetchPost != null && board.slug == state.categorySlug) {
+                    val scope = rememberCoroutineScope()
+                    val lifecycle = LocalLifecycleOwner.current.lifecycle
+                    DisposableEffect(lifecycle, boardList, boardPosts, onPrefetchPost) {
+                        val job = scope.launch {
+                            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                prefetchVisiblePosts(boardList, boardPosts, onPrefetchPost)
+                            }
+                        }
+                        onDispose { job.cancel() }
+                    }
+                    scope
+                } else {
+                    null
+                }
                 BoardFeed(
                     board = board,
                     sort = state.sort,
                     posts = boardPosts,
-                    listState = feedStates.listState(board.slug, state.sort),
+                    listState = boardList,
                     refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
-                    onPostClick = onPostClick,
+                    onPostClick = { post ->
+                        onPostClick(post)
+                        idleScope?.coroutineContext?.cancelChildren()
+                    },
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
-                    sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
+                    sharedWithThread = active,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
                     onOpenBrowser = onOpenBrowser,
@@ -959,6 +988,30 @@ fun PostListScreen(
  * one board — a board that is still loading, one that answered with a Cloudflare wall, one that is
  * empty — and the neighbour on screen beside it may be in a different one.
  */
+private suspend fun prefetchVisiblePosts(
+    list: LazyListState,
+    posts: LazyPagingItems<FeedPost>,
+    prefetch: suspend (Long, Boolean) -> Unit,
+) {
+    snapshotFlow {
+        if (list.isScrollInProgress) emptyList() else list.layoutInfo.visibleItemsInfo.asSequence()
+            .mapNotNull { item ->
+                if (item.index !in 0 until posts.itemCount) return@mapNotNull null
+                val post = posts.peek(item.index)?.summary ?: return@mapNotNull null
+                post.postId.takeIf { it > 0 && it == item.key && !post.isPinned }
+            }
+            .take(2)
+            .toList()
+    }.collectLatest { ids ->
+        if (ids.isEmpty()) return@collectLatest
+        delay(450)
+        ids.forEachIndexed { index, id ->
+            if (index > 0) delay(150)
+            prefetch(id, true)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BoardFeed(
@@ -2127,8 +2180,7 @@ internal fun FeedRowPlaceholder(
                 Box(
                     Modifier
                         .size(CompactCardAvatarSize)
-                        .clip(AvatarShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        .skeletonShimmer(AvatarShape),
                 )
                 SkeletonBar(fraction = metaFraction, height = 11.dp)
             }
@@ -2147,8 +2199,7 @@ internal fun FeedRowPlaceholder(
             Box(
                 Modifier
                     .size(CardAvatarSize)
-                    .clip(AvatarShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    .skeletonShimmer(AvatarShape),
             )
             SkeletonBar(fraction = metaFraction, height = 11.dp)
         }

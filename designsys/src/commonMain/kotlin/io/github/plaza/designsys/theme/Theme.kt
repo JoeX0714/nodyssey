@@ -1,5 +1,7 @@
 package io.github.plaza.designsys.theme
 
+import io.github.plaza.designsys.component.LocalSkeletonClock
+import io.github.plaza.designsys.component.SkeletonClock
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -193,6 +195,7 @@ fun PlazaTheme(
         LocalOneHandMode provides oneHandMode,
         LocalEinkMode provides einkMode,
         LocalReducedMotion provides (reducedMotion || einkMode),
+        LocalSkeletonClock provides remember { SkeletonClock() },
         LocalFrostedGlass provides activeFrostedGlass,
         // Tonal elevation is a colour difference, and 墨水屏模式's container ladder has none left to
         // make. Turning it off here means a `Surface` handed a `tonalElevation` by some caller does

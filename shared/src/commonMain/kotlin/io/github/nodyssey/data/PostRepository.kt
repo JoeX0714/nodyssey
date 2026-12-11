@@ -30,8 +30,24 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.runCatchingExceptCancellation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -40,6 +56,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
 
 /**
  * One row as the list renders it: the post, plus what the user has already seen of it.
@@ -213,6 +231,13 @@ interface PostRepository {
 
     /** Resolves the thread's extent without replacing or extending the reader's loaded window. */
     suspend fun threadReplyCount(postId: Long): Int? = null
+
+    /** Warms page one without advancing read marks or reporting a speculative failure. */
+    suspend fun prefetchThread(postId: Long, silent: Boolean = false) {}
+
+    /** A single detail-row read in Room; existing repository implementations keep their semantics. */
+    suspend fun isThreadPageFresh(postId: Long, page: Int): Boolean =
+        cachedPages(postId)?.contains(page) == true && isThreadFresh(postId)
 
     /**
      * Fetches [page] and makes it the whole of the cached thread. Throws on failure.
@@ -395,6 +420,24 @@ class OfflineFirstPostRepository(
     private val pins: PostPinWriter? = null,
     private val onCollectionChanged: suspend () -> Unit = {},
 ) : PostRepository {
+    // Admission, account changes and committing a response share this lock. HTTP never holds it.
+    private val threadMutex = Mutex()
+    private val threadScope = CoroutineScope(SupervisorJob())
+    private val inFlightThreadLoads = mutableMapOf<Pair<Long, Int>, ThreadLoad>()
+    private var sessionGeneration = 0L
+    private var cacheOwner: CacheSessionEntity? = null
+    @Volatile private var verifiedSession: CacheSessionEntity? = null
+    private var silentPrefetchBlockedUntil = 0L
+    private val silentlyWarmed = mutableSetOf<Long>()
+    private val threadObservers = MutableStateFlow<Map<Long, Int>>(emptyMap())
+
+    private class ThreadLoad {
+        lateinit var task: Deferred<Unit>
+        var waiters = 0
+        var foregroundWaiters = 0
+        var silent = false
+    }
+
     override fun feed(
         categorySlug: String?,
         sort: FeedSort,
@@ -494,50 +537,66 @@ class OfflineFirstPostRepository(
         database.postDetailDao().expireAllThreads()
     }
 
-    override suspend fun clearSessionData() {
+    override suspend fun clearSessionData() = changeCacheSession {
+        verifiedSession = null
+        val guest = cacheSession(false, 0)
         database.writeTransaction {
             historyAccounts.signOut()
             clearPostData()
-            database.cacheSessionDao().upsert(
-                CacheSessionEntity(authenticated = false, fingerprint = 0),
-            )
+            database.cacheSessionDao().upsert(guest)
         }
+        resetThreadLoads(guest)
     }
 
-    override suspend fun clearCache(
-        isSignedIn: Boolean,
-        fingerprint: Int,
-    ) {
+    override suspend fun clearCache(isSignedIn: Boolean, fingerprint: Int) = changeCacheSession {
+        val verified = verifiedSession
+        verifiedSession = null
+        val owner = cacheSession(isSignedIn, fingerprint)
         database.writeTransaction {
             clearPostData()
-            database.cacheSessionDao().upsert(
-                CacheSessionEntity(
-                    authenticated = isSignedIn,
-                    fingerprint = if (isSignedIn) fingerprint else 0,
-                ),
-            )
+            database.cacheSessionDao().upsert(owner)
+        }
+        resetThreadLoads(owner)
+        verifiedSession = verified?.takeIf { it == owner }
+    }
+
+    override suspend fun reconcileSession(isSignedIn: Boolean, fingerprint: Int): Boolean {
+        val requested = cacheSession(isSignedIn, fingerprint)
+        fun alreadyVerified() = verifiedSession == requested && historyAccounts.matchesCacheOwner(requested)
+        if (alreadyVerified()) return false
+        return changeCacheSession {
+            if (alreadyVerified()) return@changeCacheSession false
+            verifiedSession = null
+            val (owner, cleared) = database.writeTransaction {
+                val previous = database.cacheSessionDao().find()
+                val active = historyAccounts.activateSession(isSignedIn, fingerprint)
+                val owner = cacheSession(active.authenticated, active.fingerprint)
+                val mustClear = previous?.authenticated == true && previous != owner
+                if (mustClear) clearPostData()
+                database.cacheSessionDao().upsert(owner)
+                owner to mustClear
+            }
+            if (owner != cacheOwner || cleared) resetThreadLoads(owner)
+            verifiedSession = owner
+            cleared
         }
     }
 
-    override suspend fun reconcileSession(
-        isSignedIn: Boolean,
-        fingerprint: Int,
-    ): Boolean =
-        database.writeTransaction {
-            val previous = database.cacheSessionDao().find()
-            val current = historyAccounts.activateSession(isSignedIn, fingerprint)
-            val mustClear =
-                previous?.authenticated == true &&
-                    (!current.authenticated || previous.fingerprint != current.fingerprint)
-            if (mustClear) clearPostData()
-            database.cacheSessionDao().upsert(
-                CacheSessionEntity(
-                    authenticated = current.authenticated,
-                    fingerprint = if (current.authenticated) current.fingerprint else 0,
-                ),
-            )
-            mustClear
-        }
+    // Once admitted, publish the new generation even if the caller leaves as Room commits.
+    private suspend fun <T> changeCacheSession(block: suspend () -> T): T =
+        threadMutex.withLock { withContext(NonCancellable) { block() } }
+
+    private fun cacheSession(authenticated: Boolean, fingerprint: Int) =
+        CacheSessionEntity(authenticated = authenticated, fingerprint = if (authenticated) fingerprint else 0)
+
+    /** Called under threadMutex after the cache transaction commits. */
+    private fun resetThreadLoads(owner: CacheSessionEntity) {
+        sessionGeneration++
+        for (load in inFlightThreadLoads.values) load.task.cancel()
+        inFlightThreadLoads.clear()
+        silentlyWarmed.clear()
+        cacheOwner = owner
+    }
 
     private suspend fun clearPostData() {
         // Positions reference posts, and comments reference details. Clear owners only after their
@@ -555,6 +614,13 @@ class OfflineFirstPostRepository(
 
     override fun thread(postId: Long): Flow<ThreadSnapshot?> =
         database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }.keepingUnchangedFloors()
+            .onStart { threadObservers.update { it + (postId to (it.getOrElse(postId) { 0 } + 1)) } }
+            .onCompletion {
+                threadObservers.update { counts ->
+                    val remaining = counts.getValue(postId) - 1
+                    if (remaining == 0) counts - postId else counts + (postId to remaining)
+                }
+            }
 
     override suspend fun threadReplyCount(postId: Long): Int? {
         val thread = thread(postId).first() ?: return null
@@ -584,20 +650,110 @@ class OfflineFirstPostRepository(
         return count
     }
 
-    override suspend fun refreshThread(
-        postId: Long,
-        page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = true)
+    override suspend fun refreshThread(postId: Long, page: Int) =
+        requestThreadPage(postId, page, prefetch = false, silent = false)
 
-    override suspend fun extendThread(
-        postId: Long,
-        page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = false)
+    override suspend fun prefetchThread(postId: Long, silent: Boolean) {
+        runCatchingExceptCancellation { requestThreadPage(postId, 1, prefetch = true, silent = silent) }
+    }
+
+    private suspend fun requestThreadPage(postId: Long, page: Int, prefetch: Boolean, silent: Boolean) {
+        val key = postId to page
+        // Keep the caller's dispatcher (including a test scheduler), but own the Job. The HTTP
+        // source and Room already route I/O and parsing to their respective dispatchers.
+        val context = currentCoroutineContext().minusKey(Job)
+        val load = threadMutex.withLock {
+            if (silent && (clock.nowMillis() < silentPrefetchBlockedUntil || postId in silentlyWarmed)) return
+            if (prefetch && !historyAccounts.matchesCacheOwner(cacheOwner)) return
+            val existing = inFlightThreadLoads[key]?.takeUnless { it.task.isCompleted || it.task.isCancelled }
+            if (existing == null && prefetch && !shouldWarmFirstPage(postId, silent)) return
+            if (!prefetch && page != 1) cancelSpeculativeFirstPage(postId)
+            val flight = existing ?: newThreadLoad(key, context).also { inFlightThreadLoads[key] = it }
+            flight.waiters++
+            if (!prefetch) flight.foregroundWaiters++
+            if (silent) flight.silent = true
+            flight
+        }
+        try {
+            load.task.await()
+        } finally {
+            withContext(NonCancellable) {
+                threadMutex.withLock {
+                    load.waiters--
+                    if (!prefetch) load.foregroundWaiters--
+                    if (load.waiters == 0 && inFlightThreadLoads[key] === load) {
+                        inFlightThreadLoads.remove(key)
+                        load.task.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun shouldWarmFirstPage(postId: Long, silent: Boolean): Boolean {
+        // A detail retained in another tab still marks new Room emissions read. Its own
+        // foreground refresh owns that window. A multi-page window must also survive prefetch.
+        if (postId in threadObservers.value) return false
+        val cached = database.postDetailDao().findDetail(postId) ?: return true
+        if (cached.firstLoadedPage != 1 || cached.lastLoadedPage != 1) return false
+        if (!freshAt(cached.cachedAtMillis)) return true
+        if (silent) silentlyWarmed.add(postId)
+        return false
+    }
+
+    /** Created under the lock; the first await starts I/O after releasing it. */
+    private fun newThreadLoad(key: Pair<Long, Int>, context: CoroutineContext): ThreadLoad {
+        val generation = sessionGeneration
+        val flight = ThreadLoad()
+        flight.task = threadScope.async(context, start = CoroutineStart.LAZY) {
+            var blocked = false
+            try {
+                loadThreadPage(key.first, key.second, replacesWindow = true, generation = generation, flight = flight)
+            } catch (error: SiteException) {
+                blocked = error.error.blocksPrefetch()
+                throw error
+            } finally {
+                withContext(NonCancellable) {
+                    threadMutex.withLock {
+                        if (blocked && flight.silent && generation == sessionGeneration) {
+                            silentPrefetchBlockedUntil = clock.nowMillis() + SILENT_PREFETCH_COOLDOWN_MILLIS
+                        }
+                        if (inFlightThreadLoads[key] === flight) inFlightThreadLoads.remove(key)
+                    }
+                }
+            }
+        }
+        return flight
+    }
+
+    private fun SiteError.blocksPrefetch() =
+        this is SiteError.SecurityCheck || this is SiteError.Cloudflare || this == SiteError.RateLimited ||
+            this == SiteError.LoginRequired || this == SiteError.SessionUnrecognised ||
+            (this is SiteError.Http && (statusCode == 401 || statusCode == 429))
+
+    private fun cancelSpeculativeFirstPage(postId: Long) {
+        val key = postId to 1
+        inFlightThreadLoads[key]?.takeIf { it.foregroundWaiters == 0 }?.let {
+            inFlightThreadLoads.remove(key)
+            it.task.cancel()
+        }
+    }
+
+    override suspend fun extendThread(postId: Long, page: Int) {
+        // Extension has different write semantics from a refresh of the very same page.
+        val generation = threadMutex.withLock {
+            cancelSpeculativeFirstPage(postId)
+            sessionGeneration
+        }
+        loadThreadPage(postId, page, replacesWindow = false, generation = generation)
+    }
 
     private suspend fun loadThreadPage(
         postId: Long,
         page: Int,
         replacesWindow: Boolean,
+        generation: Long,
+        flight: ThreadLoad? = null,
     ) {
         val fetched =
             runCatchingExceptCancellation { remote.loadDetail(postId, page) to clock.nowMillis() }
@@ -606,29 +762,47 @@ class OfflineFirstPostRepository(
                     stored.detail to stored.downloadedAtMillis
                 }.getOrThrow()
         val (detail, cachedAtMillis) = fetched
-        database.postDetailDao().saveThreadPage(
-            postId = postId,
-            title = detail.title,
-            body = detail.body,
-            totalPages = detail.totalPages,
-            page = page,
-            comments =
-            detail.comments.mapIndexed { position, content ->
-                CommentEntity(
+        threadMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (generation != sessionGeneration || (cacheOwner != null && !historyAccounts.matchesCacheOwner(cacheOwner))) {
+                throw CancellationException("Thread cache session changed")
+            }
+            if (flight != null && flight.foregroundWaiters == 0) {
+                // A jump or append can land while the speculative GET is outstanding. Its
+                // reading window takes precedence over an unused first page.
+                val pages = cachedPages(postId)
+                if (pages != null && pages != 1..1) {
+                    if (inFlightThreadLoads[postId to page] === flight) inFlightThreadLoads.remove(postId to page)
+                    return
+                }
+            }
+            database.writeTransaction {
+                database.postDetailDao().saveThreadPage(
                     postId = postId,
+                    title = detail.title,
+                    body = detail.body,
+                    totalPages = detail.totalPages,
                     page = page,
-                    position = position,
-                    content = content,
+                    comments =
+                    detail.comments.mapIndexed { position, content ->
+                        CommentEntity(
+                            postId = postId,
+                            page = page,
+                            position = position,
+                            content = content,
+                        )
+                    },
+                    nowMillis = cachedAtMillis,
+                    replacesWindow = replacesWindow,
+                    collected = detail.collected,
+                    collectionCount = detail.collectionCount,
+                    isAwarded = detail.isAwarded,
                 )
-            },
-            nowMillis = cachedAtMillis,
-            replacesWindow = replacesWindow,
-            collected = detail.collected,
-            collectionCount = detail.collectionCount,
-            isAwarded = detail.isAwarded,
-        )
-        database.postDetailDao().trimTo(MAX_CACHED_THREADS)
-        rememberFromPage(detail)
+                database.postDetailDao().trimTo(MAX_CACHED_THREADS)
+                rememberFromPage(detail)
+            }
+            if (flight?.silent == true) silentlyWarmed.add(postId)
+        }
     }
 
     /**
@@ -685,9 +859,16 @@ class OfflineFirstPostRepository(
         return if (unreachable) reader.storedPage(postId, page) else null
     }
 
+    private fun freshAt(cachedAtMillis: Long) = clock.nowMillis() - cachedAtMillis < THREAD_CACHE_TTL_MILLIS
+
     override suspend fun isThreadFresh(postId: Long): Boolean {
         val detail = database.postDetailDao().findDetail(postId) ?: return false
-        return clock.nowMillis() - detail.cachedAtMillis < THREAD_CACHE_TTL_MILLIS
+        return freshAt(detail.cachedAtMillis)
+    }
+
+    override suspend fun isThreadPageFresh(postId: Long, page: Int): Boolean {
+        val detail = database.postDetailDao().findDetail(postId) ?: return false
+        return page in detail.firstLoadedPage..detail.lastLoadedPage && freshAt(detail.cachedAtMillis)
     }
 
     override suspend fun seenRepliesIfUnread(postId: Long): Int? {
@@ -870,6 +1051,8 @@ class OfflineFirstPostRepository(
     }
 
     companion object {
+        private const val SILENT_PREFETCH_COOLDOWN_MILLIS = 5 * 60_000L
+
         /**
          * What NodeSeek actually renders per list page, measured at 49 on the front page and rounded
          * up. Paging's window and the network page want to be the same size; when the window is

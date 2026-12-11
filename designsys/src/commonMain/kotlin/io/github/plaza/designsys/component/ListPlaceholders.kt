@@ -1,5 +1,6 @@
 package io.github.plaza.designsys.component
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,9 +13,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -26,6 +43,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.theme.LocalPlazaFontScale
+import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
+import io.github.plaza.designsys.theme.LocalReducedMotion
+import io.github.plaza.designsys.theme.nativeControls
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 
@@ -38,6 +60,56 @@ import io.github.plaza.designsys.theme.TABULAR_FIGURES
  * bar and near-identical copies of the meta line, which is how the drift starts.
  */
 
+/** One frame loop per composition root, active only while a skeleton is drawn. */
+internal class SkeletonClock {
+    private val driver = Mutex()
+    var phase by mutableFloatStateOf(0f)
+        private set
+
+    suspend fun drive(): Unit = driver.withLock {
+        while (true) {
+            withInfiniteAnimationFrameNanos { frame ->
+                phase = ((frame % 1_250_000_000L) / 1_250_000_000.0).toFloat()
+            }
+        }
+    }
+}
+
+internal val LocalSkeletonClock = staticCompositionLocalOf { SkeletonClock() }
+
+/** All placeholders sample one diagonal in root coordinates, including bars of different lengths. */
+@Composable
+fun Modifier.skeletonShimmer(shape: Shape = CircleShape): Modifier {
+    val base = MaterialTheme.colorScheme.surfaceContainerHigh
+    if (!nativeControls || LocalReducedMotion.current) return clip(shape).background(base)
+
+    val clock = LocalSkeletonClock.current
+    LaunchedEffect(clock) { clock.drive() }
+    val dark = LocalPlazaDarkTheme.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val fill = if (dark) ink.copy(alpha = 0.06f).compositeOver(base) else base
+    val peak = if (dark) ink.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.55f)
+    var origin by remember { mutableFloatStateOf(0f) }
+    var span by remember { mutableFloatStateOf(0f) }
+    return clip(shape).onGloballyPositioned { coordinates ->
+        val position = coordinates.positionInRoot()
+        val root = coordinates.findRootCoordinates().size
+        origin = position.x + 0.4f * position.y
+        span = root.width + 0.4f * root.height
+    }.drawWithCache {
+        val halfBand = 84.dp.toPx()
+        val edge = Offset(halfBand, halfBand * 0.4f)
+        val clear = peak.copy(alpha = 0f)
+        val light = Brush.linearGradient(listOf(clear, peak, clear), start = -edge, end = edge)
+        onDrawBehind {
+            drawRect(fill)
+            val travel = halfBand * 1.2f
+            val x = clock.phase * (span + 2 * travel) - travel - origin
+            translate(left = x) { drawRect(light, topLeft = Offset(-x, 0f), size = size) }
+        }
+    }
+}
+
 /** One grey bar of a loading skeleton. [fraction] is the share of the width it fills. */
 @Composable
 fun SkeletonBar(
@@ -49,8 +121,7 @@ fun SkeletonBar(
         modifier
             .fillMaxWidth(fraction)
             .height(height)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .skeletonShimmer(),
     )
 }
 

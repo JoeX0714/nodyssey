@@ -578,6 +578,7 @@ private class NativeShell(
                                 // view model lives exactly as long as its entry is on the stack — see
                                 // [flushReleases] — and not as long as UIKit keeps the controller around.
                                 LocalViewModelStoreOwner provides owner,
+                                LocalNativePageActive provides (activePageState === state),
                                 // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
                                 // 测评对比 from any report card's 对比 (n), onto this page's tab.

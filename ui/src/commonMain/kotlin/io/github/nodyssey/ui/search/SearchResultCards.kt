@@ -1,6 +1,5 @@
 package io.github.nodyssey.ui.search
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +61,7 @@ import io.github.plaza.designsys.component.GroupedRowTrailing
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.MetaText
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.skeletonShimmer
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.UserAvatar
 import org.jetbrains.compose.resources.stringResource
@@ -198,8 +197,7 @@ internal fun SearchPostCardPlaceholder(avatarSize: Dp? = null) {
                 Box(
                     Modifier
                         .size(avatarSize)
-                        .clip(AvatarShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        .skeletonShimmer(AvatarShape),
                 )
                 SkeletonText(Modifier.weight(1f))
             }

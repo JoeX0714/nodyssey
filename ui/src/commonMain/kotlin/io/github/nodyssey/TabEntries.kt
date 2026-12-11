@@ -1,6 +1,7 @@
 package io.github.nodyssey
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -8,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
@@ -32,8 +34,14 @@ import io.github.nodyssey.ui.search.SearchRoute
 import io.github.nodyssey.ui.search.SearchViewModel
 import io.github.nodyssey.ui.settings.UpdateReminderViewModel
 import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
+import io.github.plaza.designsys.theme.nativeControls
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+/** UIKit retains the root controller when another tab or a pushed page is in front. */
+internal val LocalNativePageActive = compositionLocalOf { true }
 
 /**
  * The three tab roots, 搜索 — which 首页's app bar opens on top of itself — and the conversation
@@ -43,19 +51,26 @@ import kotlinx.coroutines.launch
  * for the capture rules they all share.
  */
 internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = with(nav) {
+    fun CoroutineScope.warmOnTap(postId: Long) {
+        launch(start = CoroutineStart.UNDISPATCHED) { container.postRepository.prefetchThread(postId) }
+    }
+
     entry<PostListKey> { key ->
         val viewModel: PostListViewModel =
             viewModel(factory = PostListViewModel.factory(container))
         val selectedPostId =
             if (isListDetailExpanded()) (backStack.detailBeside(key) as? PostDetailKey)?.postId else null
+        val ios = nativeControls
         CompositionLocalProvider(LocalSelectedPostId provides selectedPostId) {
             PostListRoute(
                 viewModel = viewModel,
                 feedStates = homeFeedStates,
+                onPrefetchPost = if (ios && LocalNativePageActive.current && backStack.lastOrNull() == key) container.postRepository::prefetchThread else null,
                 // The whole of what the row is already showing, not just the id: the thread
                 // draws these four before the network answers, and they are what the row's own
                 // title, avatar, name and board tag fly into.
                 onPostClick = { post ->
+                    if (ios) viewModel.viewModelScope.warmOnTap(post.summary.postId)
                     backStack.openFromList(
                         key,
                         PostDetailKey(
@@ -86,15 +101,21 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
     entry<SearchKey> { key ->
         val viewModel: SearchViewModel =
             viewModel(factory = SearchViewModel.factory(container, initialQuery = key.query))
+        val ios = nativeControls
         SearchRoute(
             viewModel = viewModel,
             threadOrigin = searchOrigin(key.query),
             onPostClick = { post ->
+                if (ios) viewModel.viewModelScope.warmOnTap(post.summary.postId)
                 backStack.openFromList(key, PostDetailKey(post.summary.postId, preview = post.threadPreview(searchOrigin(key.query))), isListDetailExpanded())
             },
             onOpenPostLink = { post ->
                 val detail = PostDetailKey(post.postId, floor = post.floor, page = post.page)
                 if (backStack.lastOrNull() != detail) {
+                    val floorPage = NodeSeekSite.parseFloorNumber(post.floor)?.let(NodeSeekSite::pageOfFloor)
+                    if (ios && post.page == 1 && (floorPage ?: 1) == 1) {
+                        viewModel.viewModelScope.warmOnTap(post.postId)
+                    }
                     // The feed can already have opened this link before search was pushed on a wide window.
                     backStack.remove(detail)
                     backStack.openFromList(key, detail, isListDetailExpanded())

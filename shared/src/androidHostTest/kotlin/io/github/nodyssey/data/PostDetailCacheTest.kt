@@ -5,9 +5,19 @@ import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.RichContentJson
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.local.toSnapshot
+import io.github.nodyssey.model.PostDetail
 import io.github.nodyssey.model.TitleKeywordKind
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -38,6 +48,66 @@ class PostDetailCacheTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    /** Models a transport that finishes parsing even after the caller cancels. */
+    private fun holdFirstResponse(started: CompletableDeferred<Unit>, release: CompletableDeferred<Unit>) {
+        val source = object : PostRemoteDataSource by remote {
+            override suspend fun loadDetail(postId: Long, page: Int): PostDetail {
+                val response = remote.loadDetail(postId, page)
+                if (started.complete(Unit)) withContext(NonCancellable) { release.await() }
+                return response
+            }
+        }
+        repository = OfflineFirstPostRepository(database, source, clock)
+    }
+
+    @Test
+    fun `leaving the feed does not cancel a refresh that joined its prefetch`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        holdFirstResponse(started, release)
+        val warming = launch { repository.prefetchThread(42, silent = true) }
+        started.await()
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { repository.refreshThread(42, 1) }
+        warming.cancelAndJoin()
+        release.complete(Unit)
+        refresh.await()
+        assertEquals(listOf(42L to 1), remote.detailRequests)
+        assertEquals(1..1, repository.cachedPages(42))
+        assertNull(database.readMarkDao().find(42))
+    }
+
+    @Test
+    fun `an old response cannot overwrite the new accounts copy of the same page`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        holdFirstResponse(started, release)
+        repository.reconcileSession(true, 101)
+        val warming = launch { repository.prefetchThread(42, silent = true) }
+        started.await()
+        repository.reconcileSession(true, 202)
+        remote.detailResult = { id, page -> FakePostRemoteDataSource.detail(id, page).copy(title = "new account") }
+        repository.refreshThread(42, 1)
+        release.complete(Unit)
+        warming.join()
+        assertEquals("new account", repository.thread(42).first()?.title)
+        assertNull(database.readMarkDao().find(42))
+    }
+
+    @Test
+    fun `rate limit pauses only silent loads and a failed page can be requested again`() = runTest {
+        remote.detailError = SiteException(SiteError.Http(429))
+        repository.prefetchThread(42, silent = true)
+        remote.detailError = null
+        repository.prefetchThread(43, silent = true)
+        repository.prefetchThread(42)
+        repository.prefetchThread(42)
+        assertEquals(listOf(42L to 1, 42L to 1), remote.detailRequests)
+        clock.advanceBy(300_000)
+        repository.prefetchThread(43, silent = true)
+        assertEquals(43L to 1, remote.detailRequests.last())
+        assertNull(database.readMarkDao().find(42))
     }
 
     @Test

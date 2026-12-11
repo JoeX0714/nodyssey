@@ -165,16 +165,16 @@ class PostDetailViewModel(
         // the first entry composed after process death, so relying on the list ViewModel to do this
         // would allow an authenticated snapshot to flash on a signed-out cold start.
         viewModelScope.launch {
-            // Respect a saved opt-out before the first cached thread could trigger a lookup.
-            accountSettingsReady.await()
+            val initialSession = session.value
             repository.reconcileSession(
-                isSignedIn = session.value.isSignedIn,
-                fingerprint = session.value.fingerprint,
+                isSignedIn = initialSession.isSignedIn,
+                fingerprint = initialSession.fingerprint,
             )
             // Asked here, and before the collection below, because that collection marks the thread
             // read and moves the very baseline this compares against. Read afterwards it would
             // answer "no new replies" for the thread whose badge the reader had just tapped.
-            openThread(seenReplies = repository.seenRepliesIfUnread(postId))
+            val seenReplies = repository.seenRepliesIfUnread(postId)
+            launch { openThread(seenReplies) }
             repository.thread(postId).collect { thread ->
                 if (thread == null) {
                     authorScanGeneration++
@@ -428,21 +428,13 @@ class PostDetailViewModel(
         val named = initialFloor != null || initialPage != null
         val floor = initialFloor ?: firstNewFloor?.takeIf { !named }?.let { "#$it" }
         val start = startPage(floor)
-        if (floor != null || start > 1) {
-            updateState { it.copy(pendingScroll = PendingScroll(start, floor)) }
+        val scroll = if (floor != null || start > 1) PendingScroll(start, floor) else null
+        // Publish the jump only after the cache check: the parallel collector may already be
+        // drawing an older page. A refresh must close its loading gate before exposing the jump.
+        if (hasUnreadReplies || !repository.isThreadPageFresh(postId, start) || !isFloorCached(floor)) {
+            load(page = start, replacesWindow = true, scrollTo = scroll)
         }
-        // Even a fresh page can predate the reply named by a notification. Refresh once when that
-        // floor is missing; collection must not keep retrying a reply that may have been deleted.
-        val cached = repository.cachedPages(postId)
-        if (
-            cached == null ||
-            start !in cached ||
-            hasUnreadReplies ||
-            !repository.isThreadFresh(postId) ||
-            !isFloorCached(floor)
-        ) {
-            load(page = start, replacesWindow = true, scrollTo = sourceState.value.pendingScroll)
-        }
+        if (scroll != null) updateState { it.copy(pendingScroll = scroll) }
     }
 
     private suspend fun isFloorCached(floor: String?): Boolean {
