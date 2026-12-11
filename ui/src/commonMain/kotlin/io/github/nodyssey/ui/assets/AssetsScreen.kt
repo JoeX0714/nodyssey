@@ -36,6 +36,7 @@ import io.github.nodyssey.data.DailyQuota
 import io.github.nodyssey.ui.common.AttendanceBoardDialog
 import io.github.nodyssey.ui.common.AttendanceModeDialog
 import io.github.nodyssey.ui.common.GrowthProgressBar
+import io.github.nodyssey.ui.common.IosHapticOnChange
 import io.github.nodyssey.ui.common.LevelProgressLine
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.SiteErrorState
@@ -96,6 +97,9 @@ fun AssetsRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    IosHapticOnChange(state.isSigningIn, state.uid) { wasSubmitting, submitting ->
+        if (wasSubmitting && !submitting && state.hasSignedInToday && state.error == null) success()
+    }
     AssetsScreen(
         state = state,
         onBack = onBack,

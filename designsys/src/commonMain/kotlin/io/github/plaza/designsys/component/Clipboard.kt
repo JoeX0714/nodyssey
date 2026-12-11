@@ -47,8 +47,16 @@ fun rememberClipboardCopy(): (label: String, text: String, confirmation: String)
  * second coroutine that races the first. Its own snackbar goes in the same `launch` as this call.
  */
 @Composable
-fun rememberSilentClipboardCopy(): suspend (label: String, text: String) -> Unit =
-    rememberPlainTextClipboardWrite()
+fun rememberSilentClipboardCopy(): suspend (label: String, text: String) -> Unit {
+    val write = rememberPlainTextClipboardWrite()
+    val haptics = rememberPlatformHaptics()
+    return remember(write, haptics) {
+        { label, text ->
+            write(label, text)
+            haptics.success()
+        }
+    }
+}
 
 /**
  * Writes plain text and its own-copy marker through the composition's clipboard.

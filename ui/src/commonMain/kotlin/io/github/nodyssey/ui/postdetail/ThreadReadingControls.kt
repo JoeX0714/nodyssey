@@ -67,7 +67,9 @@ import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.iosPressScale
 import io.github.plaza.designsys.component.liquidGlassInteractive
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
 import io.github.plaza.designsys.theme.GlassSurfaceStyle
 import io.github.plaza.designsys.theme.LocalEinkMode
@@ -114,6 +116,15 @@ private fun ThreadReadingControlsRow(
     onReply: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberPlatformHaptics()
+    fun openJump() {
+        haptics.lightTap()
+        onJump()
+    }
+    fun reply() {
+        haptics.mediumTap()
+        onReply()
+    }
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
     val einkMode = LocalEinkMode.current
@@ -130,15 +141,16 @@ private fun ThreadReadingControlsRow(
         ) {
             val positionText = if (currentFloor == 0) stringResource(Res.string.post_reading_original) else "$currentFloor / ${lastFloor ?: "…"}"
             AdaptiveGlassButton(
-                action = GlassAction(positionLabel, onJump, title = positionText),
+                action = GlassAction(positionLabel, ::openJump, title = positionText),
                 modifier = Modifier.widthIn(min = 104.dp).heightIn(min = 48.dp),
                 floating = true,
             ) {
                 Surface(
-                    onClick = onJump,
+                    onClick = ::openJump,
                     modifier = Modifier
                         .widthIn(min = 104.dp)
                         .heightIn(min = 48.dp)
+                        .iosPressScale(immediate = true)
                         .then(
                             if (layers.backdropGlass) {
                                 Modifier
@@ -175,17 +187,18 @@ private fun ThreadReadingControlsRow(
         AdaptiveGlassButton(
             action = GlassAction(
                 label = stringResource(Res.string.post_reply_action),
-                onClick = onReply,
+                onClick = ::reply,
                 symbol = "arrowshape.turn.up.left",
                 prominent = true,
             ),
             modifier = Modifier.align(Alignment.CenterEnd).size(48.dp),
         ) {
             FloatingActionButton(
-                onClick = onReply,
+                onClick = ::reply,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(48.dp)
+                    .iosPressScale(immediate = true)
                     .then(
                         if (layers.backdropGlass) {
                             val scheme = MaterialTheme.colorScheme
@@ -244,6 +257,11 @@ internal fun ThreadFloorJumpSheet(
     var input by rememberSaveable { mutableStateOf(currentFloor.toString()) }
     val target = input.toIntOrNull()?.takeIf { it in 0..maxFloor }
     val invalid = input.isNotEmpty() && target == null
+    val haptics = rememberPlatformHaptics()
+    fun goTo(floor: Int) {
+        if (floor != currentFloor) haptics.selection()
+        onGo(floor)
+    }
     val title = stringResource(Res.string.post_floor_jump)
     PlazaSheet(
         onDismiss = onDismiss,
@@ -284,9 +302,9 @@ internal fun ThreadFloorJumpSheet(
                     supportingText = if (invalid) ({ Text(stringResource(Res.string.post_floor_range, maxFloor)) }) else null,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { target?.let(onGo) }),
+                    keyboardActions = KeyboardActions(onGo = { target?.let(::goTo) }),
                 )
-                FilledTonalButton(onClick = { target?.let(onGo) }, enabled = target != null) {
+                FilledTonalButton(onClick = { target?.let(::goTo) }, enabled = target != null) {
                     Text(stringResource(Res.string.page_jump_go))
                 }
             }
@@ -295,14 +313,23 @@ internal fun ThreadFloorJumpSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                TextButton(onClick = onOriginal) {
+                TextButton(onClick = {
+                    haptics.selection()
+                    onOriginal()
+                }) {
                     Text(stringResource(Res.string.post_open_original))
                 }
-                TextButton(onClick = onLatest) {
+                TextButton(onClick = {
+                    haptics.selection()
+                    onLatest()
+                }) {
                     Text(stringResource(Res.string.page_jump_latest))
                 }
                 if (onResume != null) {
-                    TextButton(onClick = onResume) {
+                    TextButton(onClick = {
+                        haptics.selection()
+                        onResume()
+                    }) {
                         Text(stringResource(Res.string.page_jump_resume_title))
                     }
                 }

@@ -1433,6 +1433,11 @@ private fun SortButton(
     onSortChange: (FeedSort) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val haptics = rememberPlatformHaptics()
+    fun select(order: FeedSort) {
+        if (order != sort) haptics.selection()
+        onSortChange(order)
+    }
     val layers = LocalPlazaLayers.current
     val shape = MaterialTheme.shapes.medium
     val sortLabel = stringResource(Res.string.action_sort)
@@ -1442,7 +1447,7 @@ private fun SortButton(
             label = sortLabel,
             onClick = {},
             symbol = "arrow.up.arrow.down",
-            menu = sortMenuActions(sort, sortLabels::getValue, onSortChange),
+            menu = sortMenuActions(sort, sortLabels::getValue, ::select),
         ),
         modifier = Modifier.size(HeaderControlHeight),
     ) {
@@ -1470,7 +1475,7 @@ private fun SortButton(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 FeedSortOrder.forEach { order ->
                     SortMenuItem(order, sort) {
-                        onSortChange(it)
+                        select(it)
                         menuOpen = false
                     }
                 }

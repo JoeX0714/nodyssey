@@ -131,6 +131,7 @@ import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.editor.ComposerEditorBar
 import io.github.plaza.designsys.editor.EditorAction
 import io.github.plaza.designsys.editor.EmojiPanelHandoff
@@ -160,6 +161,13 @@ fun PostComposerRoute(
     onOpenBrowser: (String) -> Unit = onVerify,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val haptics = rememberPlatformHaptics()
+    fun publish() {
+        viewModel.publish { postId ->
+            haptics.success()
+            onPublished(postId)
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     PublishErrorSnackbar(
@@ -168,7 +176,7 @@ fun PostComposerRoute(
         onDismissed = viewModel::clearPublishError,
         onSignIn = onSignIn,
         onVerify = onVerify,
-        onRetry = { viewModel.publish(onPublished) },
+        onRetry = ::publish,
     )
     UploadErrorSnackbar(
         failedCount = state.failedUploadCount,
@@ -199,7 +207,7 @@ fun PostComposerRoute(
         },
         onRemoveAttachment = viewModel::removeAttachment,
         onRetryAttachment = viewModel::retryUpload,
-        onPublish = { if (state.isSignedIn) viewModel.publish(onPublished) else onSignIn() },
+        onPublish = { if (state.isSignedIn) publish() else onSignIn() },
         onRetryLoad = viewModel::loadEditSource,
         onOpenBrowser = onOpenBrowser,
         onSignIn = onSignIn,

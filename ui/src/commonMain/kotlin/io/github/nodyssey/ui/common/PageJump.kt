@@ -104,7 +104,9 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TonalTile
+import io.github.plaza.designsys.component.iosPressScale
 import io.github.plaza.designsys.component.liquidGlassInteractive
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.ControlShape
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
 import io.github.plaza.designsys.theme.LocalEinkMode
@@ -316,6 +318,19 @@ private fun FloatingPageJumpRail(
     val collapsedDescription = collapsedAction?.let { stringResource(it.label) }
     val previousDescription = stringResource(previousLabel)
     val nextDescription = stringResource(Res.string.page_jump_next)
+    val haptics = rememberPlatformHaptics()
+    fun previous() {
+        haptics.selection()
+        onPrevious()
+    }
+    fun next() {
+        haptics.selection()
+        onNext()
+    }
+    fun openPicker() {
+        haptics.lightTap()
+        onPageClick()
+    }
     AdaptiveGlassToolbar(
         actions = buildList {
             if (showCollapsedAction && collapsedDescription != null) {
@@ -335,12 +350,12 @@ private fun FloatingPageJumpRail(
                         label = pageDescription,
                         title = page.toString(),
                         subtitle = stringResource(Res.string.page_jump_of_total, totalPages),
-                        onClick = onPageClick,
+                        onClick = ::openPicker,
                     ),
                 )
                 if (expanded) {
-                    add(GlassAction(previousDescription, onPrevious, symbol = previousNativeSymbol, enabled = previousEnabled))
-                    add(GlassAction(nextDescription, onNext, symbol = "chevron.down", enabled = page < totalPages))
+                    add(GlassAction(previousDescription, ::previous, symbol = previousNativeSymbol, enabled = previousEnabled))
+                    add(GlassAction(nextDescription, ::next, symbol = "chevron.down", enabled = page < totalPages))
                 }
             }
         },
@@ -374,19 +389,28 @@ private fun FloatingPageJumpRail(
             toolbarContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val shortcuts: @Composable () -> Unit = {
-            IconButton(onClick = onPrevious, enabled = previousEnabled, modifier = Modifier.size(Sizes.minTouchTarget)) {
+            IconButton(
+                onClick = ::previous,
+                enabled = previousEnabled,
+                modifier = Modifier.size(Sizes.minTouchTarget).iosPressScale(enabled = previousEnabled, immediate = true),
+            ) {
                 PlazaIcon(previousIcon, contentDescription = stringResource(previousLabel))
             }
-            IconButton(onClick = onNext, enabled = page < totalPages, modifier = Modifier.size(Sizes.minTouchTarget)) {
+            IconButton(
+                onClick = ::next,
+                enabled = page < totalPages,
+                modifier = Modifier.size(Sizes.minTouchTarget).iosPressScale(enabled = page < totalPages, immediate = true),
+            ) {
                 PlazaIcon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(Res.string.page_jump_next))
             }
         }
         val keyDescription = if (showCollapsedAction) collapsedDescription.orEmpty() else pageDescription
+        val keyEnabled = if (showCollapsedAction) collapsedAction.enabled && !collapsedAction.loading else true
         val pageKey: @Composable () -> Unit = {
             IconButton(
-                onClick = if (showCollapsedAction) collapsedAction.onClick else onPageClick,
-                enabled = if (showCollapsedAction) collapsedAction.enabled && !collapsedAction.loading else true,
-                modifier = Modifier.size(Sizes.minTouchTarget)
+                onClick = if (showCollapsedAction) collapsedAction.onClick else ::openPicker,
+                enabled = keyEnabled,
+                modifier = Modifier.size(Sizes.minTouchTarget).iosPressScale(enabled = keyEnabled, immediate = true)
                     .semantics { contentDescription = keyDescription },
             ) {
                 Box(Modifier.clearAndSetSemantics {}) {
@@ -678,6 +702,11 @@ fun PageJumpSheet(
 ) {
     val lastPage = totalPages.coerceAtLeast(1)
     val current = page.coerceIn(1, lastPage)
+    val haptics = rememberPlatformHaptics()
+    fun selectPage(target: Int) {
+        if (target != current) haptics.selection()
+        onGo(target)
+    }
     val title = stringResource(Res.string.page_jump_title)
     PlazaSheet(
         onDismiss = onDismiss,
@@ -725,12 +754,12 @@ fun PageJumpSheet(
                     Slider(
                         value = preview,
                         onValueChange = { preview = kotlin.math.round(it) },
-                        onValueChangeFinished = { onGo(preview.toInt()) },
+                        onValueChangeFinished = { selectPage(preview.toInt()) },
                         valueRange = 1f..lastPage.toFloat(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     )
                 } else {
-                    PageKeys(current = current, lastPage = lastPage, onGo = onGo)
+                    PageKeys(current = current, lastPage = lastPage, onGo = ::selectPage)
                 }
             }
 
@@ -738,8 +767,13 @@ fun PageJumpSheet(
                 page = current,
                 lastPage = lastPage,
                 floorsOffered = numberEntry == NumberEntry.Floor && onGoToFloor != null,
-                onGo = onGo,
-                onGoToFloor = onGoToFloor,
+                onGo = ::selectPage,
+                onGoToFloor = onGoToFloor?.let { jump ->
+                    { floor ->
+                        haptics.selection()
+                        jump(floor)
+                    }
+                },
             )
 
             Text(
@@ -977,8 +1011,12 @@ private fun JumpTile(
     destination: JumpDestination,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberPlatformHaptics()
     TonalTile(
-        onClick = destination.onGo,
+        onClick = {
+            haptics.selection()
+            destination.onGo()
+        },
         containerColor = MaterialTheme.colorScheme.secondaryContainer,
         contentPadding = PaddingValues(horizontal = Spacing.md, vertical = 10.dp),
         verticalArrangement = Arrangement.Center,

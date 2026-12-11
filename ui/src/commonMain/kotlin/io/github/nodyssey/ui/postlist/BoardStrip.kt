@@ -102,10 +102,16 @@ import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaChipDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.fadingEndEdge
+import io.github.plaza.designsys.component.iosActionColor
+import io.github.plaza.designsys.component.iosActivationPulse
+import io.github.plaza.designsys.component.iosPressScale
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.LocalReducedMotion
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorder
+import io.github.plaza.designsys.theme.nativeControls
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -146,6 +152,11 @@ internal fun BoardStrip(
     var editing by rememberSaveable { mutableStateOf(false) }
     val rowState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
+    val feedback = rememberPlatformHaptics()
+    fun selectBoard(slug: String?) {
+        if (slug != selectedSlug) feedback.selection()
+        onBoardClick(slug)
+    }
 
     /*
      * The editor works on its own copy of the strip.
@@ -246,7 +257,7 @@ internal fun BoardStrip(
                         .fillMaxWidth()
                         .padding(start = Spacing.md, end = ToggleEndInset),
                     onBoardClick = { slug ->
-                        onBoardClick(slug)
+                        selectBoard(slug)
                         expanded = false
                     },
                     onEnterEditing = {
@@ -278,7 +289,7 @@ internal fun BoardStrip(
                             BoardPill(
                                 board = board,
                                 selected = board.slug == highlightedSlug,
-                                onClick = { onBoardClick(board.slug) },
+                                onClick = { selectBoard(board.slug) },
                             )
                         }
                     }
@@ -360,11 +371,15 @@ private fun BoardToggle(
     onClick: () -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
+    val haptics = rememberPlatformHaptics()
     FilledTonalIconButton(
-        onClick = onClick,
+        onClick = {
+            haptics.lightTap()
+            onClick()
+        },
         // 墨水屏 draws the raised tone as the page's own paper, and the outline is all that shows a
         // key there.
-        modifier = Modifier.size(width = ToggleWidth, height = PillHeight).cardBorder(layers, PillShape),
+        modifier = Modifier.size(width = ToggleWidth, height = PillHeight).iosPressScale(pressScale = 0.92f, immediate = true).cardBorder(layers, PillShape),
         shape = PillShape,
         colors =
         IconButtonDefaults.filledTonalIconButtonColors(
@@ -597,6 +612,7 @@ private fun ExpandedBoards(
                                     selected = slot.board.slug == selectedSlug,
                                     // 综合 is not a board and cannot be taken off, so it gets no ×.
                                     editing = editing && !slot.locked,
+                                    pressEnabled = !editing,
                                     fillWidth = true,
                                     onClick = {
                                         when {
@@ -741,6 +757,7 @@ private fun BoardPill(
     onClick: () -> Unit,
     editing: Boolean = false,
     fillWidth: Boolean = false,
+    pressEnabled: Boolean = true,
 ) {
     val colors =
         if (board.slug == null) {
@@ -756,6 +773,18 @@ private fun BoardPill(
                     selectedTrailingIconColor = family.onAccent,
                 )
         }
+    val animatedColors = if (nativeControls && !LocalReducedMotion.current && pressEnabled) {
+        val fill = iosActionColor(if (selected) colors.selectedContainerColor else colors.containerColor)
+        val label = iosActionColor(if (selected) colors.selectedLabelColor else colors.labelColor)
+        val icon = iosActionColor(if (selected) colors.selectedTrailingIconColor else colors.trailingIconColor)
+        colors.copy(
+            containerColor = fill, selectedContainerColor = fill,
+            labelColor = label, selectedLabelColor = label,
+            trailingIconColor = icon, selectedTrailingIconColor = icon,
+        )
+    } else {
+        colors
+    }
     val parkLabel = stringResource(Res.string.board_park)
     FilterChip(
         selected = selected,
@@ -774,6 +803,8 @@ private fun BoardPill(
         Modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .height(PillHeight)
+            .iosPressScale(enabled = pressEnabled, pressScale = 0.95f)
+            .iosActivationPulse(selected.takeIf { pressEnabled }, peakScale = 1.025f)
             .then(if (editing) Modifier.semantics { onClick(label = parkLabel, action = null) } else Modifier),
         trailingIcon =
         when {
@@ -805,7 +836,7 @@ private fun BoardPill(
             else -> null
         },
         shape = PillShape,
-        colors = colors,
+        colors = animatedColors,
         border = PlazaChipDefaults.border(selected),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.CenterHorizontally),
         contentPadding = PaddingValues(horizontal = PILL_HORIZONTAL_PADDING),

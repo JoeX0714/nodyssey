@@ -112,6 +112,7 @@ import io.github.nodyssey.data.MessageRecovery
 import io.github.nodyssey.data.composer.ImageAttachment
 import io.github.nodyssey.data.composer.PickedImage
 import io.github.nodyssey.data.contentPreview
+import io.github.nodyssey.ui.common.IosHapticOnChange
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
@@ -232,6 +233,13 @@ fun MessageThreadRoute(
     onLinkClick: (String) -> Unit = onOpenBrowser,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    IosHapticOnChange(state.messages, viewModel) { before, after ->
+        // History replaces bubbles with server IDs. Only a send acknowledgement keeps the local ID.
+        val sending = before.filter { it.status == SendStatus.SENDING }
+        if (sending.isNotEmpty() && after.any { sent -> sent.status == SendStatus.SENT && sending.any { it.id == sent.id } }) {
+            success()
+        }
+    }
     LifecycleResumeEffect(viewModel) {
         viewModel.startPolling()
         onPauseOrDispose { viewModel.stopPolling() }

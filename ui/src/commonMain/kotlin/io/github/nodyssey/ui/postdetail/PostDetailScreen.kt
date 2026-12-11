@@ -133,6 +133,7 @@ import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.BottomPullToRefreshBox
+import io.github.nodyssey.ui.common.IosHapticOnChange
 import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.NodeSeekIcons
@@ -247,6 +248,7 @@ import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptiveGlassTopBar
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptivePullToRefreshIndicator
+import io.github.plaza.designsys.component.AnimatedRollingCount
 import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.BadgeChip
@@ -269,8 +271,12 @@ import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.iosActionColor
+import io.github.plaza.designsys.component.iosActivationPulse
+import io.github.plaza.designsys.component.iosPressScale
 import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.RichTextAppearance
@@ -327,6 +333,18 @@ fun PostDetailRoute(
     lotteryContent: @Composable (PostContent, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val haptics = rememberPlatformHaptics()
+    // These requests clear their pending flag after the write returns. Observe once per thread,
+    // independent of how many action rows are visible or whether the spinner is still composed.
+    IosHapticOnChange(state.pendingReaction, viewModel) { previous, current ->
+        if (previous != null && current == null && state.isSignedIn && state.reactionFailure == null) success()
+    }
+    IosHapticOnChange(state.collectPending, viewModel) { previous, current ->
+        if (previous && !current && state.isSignedIn && state.collectFailure == null) success()
+    }
+    IosHapticOnChange(state.pinMessage, viewModel) { _, current ->
+        if (current != null) success()
+    }
     LaunchedEffect(state.hasContent, state.totalPages, state.lastFloor, state.isLoading, state.isRefreshing) {
         if (!state.isLoading && !state.isRefreshing) viewModel.loadReplyCount()
     }
@@ -403,7 +421,12 @@ fun PostDetailRoute(
         // The floor number the site reports rides through to the jump: refresh() alone re-read the
         // window's first page, and on a multi-page thread the reply the reader just wrote stayed
         // out of sight. See [PostDetailViewModel.showPublishedReply].
-        onPublish = { replyViewModel.publish(viewModel::showPublishedReply) },
+        onPublish = {
+            replyViewModel.publish { floor ->
+                haptics.success()
+                viewModel.showPublishedReply(floor)
+            }
+        },
         onClearError = replyViewModel::clearPublishError,
         onSignIn = onSignIn,
         onVerify = { onVerify(postUrl) },
@@ -2879,7 +2902,7 @@ private fun OriginalCommentFoot(
                     icon = action.icon(filled = reactions?.hasSpent(action) == true),
                     label = action.labelRes(),
                     count = reactions?.countOf(action)?.takeIf { it > 0 }?.toString().orEmpty(),
-                    spent = reactions?.hasSpent(action) == true,
+                    spent = reactions?.hasSpent(action),
                     pending = pending == action,
                     onClick = if (reactions != null && pending == null) ({ onReact(action) }) else null,
                     compact = true,
@@ -3111,7 +3134,7 @@ private fun OriginalOpeningActions(
                 OriginalReactionButton(
                     action = action,
                     text = text,
-                    spent = reactions?.hasSpent(action) == true,
+                    spent = reactions?.hasSpent(action),
                     pending = pending == action,
                     onClick = if (reactions != null && pending == null) ({ onReact(action) }) else null,
                 )
@@ -3144,34 +3167,39 @@ private fun OriginalOpeningActions(
 private fun OriginalReactionButton(
     action: ReactionAction,
     text: String,
-    spent: Boolean,
+    spent: Boolean?,
     pending: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val content = if (spent) scheme.primary else scheme.onSurfaceVariant
+    val content = iosActionColor(if (spent == true) scheme.primary else scheme.onSurfaceVariant)
+    val enabled = onClick != null && spent != true && !pending
+    val haptics = rememberPlatformHaptics()
+    val pulse = Modifier.iosActivationPulse(spent, peakScale = 1.24f, visible = !pending)
     TextButton(
-        onClick = onClick ?: {},
-        enabled = onClick != null && !spent && !pending,
+        onClick = {
+            haptics.lightTap()
+            onClick?.invoke()
+        },
+        enabled = enabled,
         colors =
         ButtonDefaults.textButtonColors(
             contentColor = content,
-            disabledContentColor = if (spent) content else content.copy(alpha = 0.45f),
+            disabledContentColor = if (spent == true) content else content.copy(alpha = 0.45f),
         ),
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 10.dp),
-        modifier = Modifier.height(32.dp),
+        modifier = Modifier.height(32.dp).iosPressScale(enabled, 0.92f, immediate = true),
     ) {
         if (pending) {
             PlazaSpinner(modifier = Modifier.describedAsLoading(), strokeWidth = 2.dp, size = 16.dp)
         } else {
-            PlazaIcon(action.icon(filled = spent), contentDescription = stringResource(action.labelRes()), modifier = Modifier.size(16.dp))
+            PlazaIcon(action.icon(filled = spent == true), contentDescription = stringResource(action.labelRes()), modifier = Modifier.size(16.dp).then(pulse))
         }
         if (text.isNotEmpty()) {
-            Text(
+            AnimatedRollingCount(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontFeatureSettings = TABULAR_FIGURES),
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR_FIGURES),
                 modifier = Modifier.padding(start = 5.dp),
             )
         }
@@ -3192,7 +3220,7 @@ private fun ReactionButton(
         icon = action.icon(filled = reactions?.hasSpent(action) == true),
         label = action.labelRes(),
         count = reactions?.countOf(action)?.takeIf { showZeroCount || it > 0 }?.toString().orEmpty(),
-        spent = reactions?.hasSpent(action) == true,
+        spent = reactions?.hasSpent(action),
         pending = pending == action,
         onClick = if (reactions != null && pending == null) ({ onReact(action) }) else null,
         compact = compact,
@@ -3260,7 +3288,7 @@ private fun FloorActionButton(
     icon: ImageVector,
     label: StringResource,
     count: String = "",
-    spent: Boolean = false,
+    spent: Boolean? = false,
     selected: Boolean = false,
     pending: Boolean = false,
     onClick: (() -> Unit)?,
@@ -3268,12 +3296,18 @@ private fun FloorActionButton(
     compact: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val accented = spent || selected
-    val content = if (accented) scheme.primary else scheme.onSurfaceVariant
+    val accented = spent == true || selected
+    val content = iosActionColor(if (accented) scheme.primary else scheme.onSurfaceVariant)
+    val enabled = onClick != null && spent != true && !pending
+    val haptics = rememberPlatformHaptics()
+    val pulse = Modifier.iosActivationPulse(spent?.let { accented }, peakScale = 1.24f, visible = !pending)
     val description = stringResource(label)
     TextButton(
-        onClick = onClick ?: {},
-        enabled = onClick != null && !spent && !pending,
+        onClick = {
+            haptics.lightTap()
+            onClick?.invoke()
+        },
+        enabled = enabled,
         shape = CircleShape,
         colors = ButtonDefaults.textButtonColors(
             contentColor = content,
@@ -3283,6 +3317,7 @@ private fun FloorActionButton(
         modifier = Modifier
             .height(if (compact) 30.dp else 44.dp)
             .widthIn(min = if (compact) 30.dp else 44.dp)
+            .iosPressScale(enabled, 0.92f, immediate = true)
             .semantics { contentDescription = description },
     ) {
         if (pending) {
@@ -3310,11 +3345,11 @@ private fun FloorActionButton(
             PlazaIcon(
                 icon,
                 contentDescription = null,
-                modifier = Modifier.size(glyphSize).offset(y = glyphOffset),
+                modifier = Modifier.size(glyphSize).offset(y = glyphOffset).then(pulse),
             )
         }
         if (count.isNotEmpty()) {
-            Text(count, style = footLabelStyle(), modifier = Modifier.padding(start = Spacing.xs))
+            AnimatedRollingCount(count, style = footLabelStyle(), modifier = Modifier.padding(start = Spacing.xs))
         } else if (label == Res.string.post_reply_action || label == Res.string.post_edit_action) {
             Text(description, style = footLabelStyle(), modifier = Modifier.padding(start = 4.dp))
         }

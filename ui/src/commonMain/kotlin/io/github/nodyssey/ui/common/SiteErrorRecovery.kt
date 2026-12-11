@@ -143,6 +143,14 @@ fun SiteErrorSnackbar(
     onOpenBrowser: ((String) -> Unit)? = null,
     onOpenExternalBrowser: ((String) -> Unit)? = null,
 ) {
+    IosHapticOnChange(error) { _, current ->
+        when (current) {
+            null -> Unit
+            is SiteError.SecurityCheck, is SiteError.Cloudflare, SiteError.RateLimited -> warning()
+            is SiteError.Http -> if (current.statusCode == 429) warning() else this.error()
+            else -> this.error()
+        }
+    }
     val fallback = error?.shortMessage()
     val action = error?.let {
         siteErrorRecovery(

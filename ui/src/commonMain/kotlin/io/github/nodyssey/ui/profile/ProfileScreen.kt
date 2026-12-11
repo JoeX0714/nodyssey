@@ -79,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.AttendanceMode
 import io.github.nodyssey.ui.common.AttendanceBoardDialog
 import io.github.nodyssey.ui.common.AttendanceModeDialog
+import io.github.nodyssey.ui.common.IosHapticOnChange
 import io.github.nodyssey.ui.common.LevelProgressLine
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalIosPad
@@ -195,6 +196,9 @@ fun ProfileRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    IosHapticOnChange(state.isSigningIn, state.uid) { wasSubmitting, submitting ->
+        if (wasSubmitting && !submitting && state.hasSignedInToday && state.attendanceFailure == null) success()
+    }
     val hasUnreadLotteryResults by viewModel.hasUnreadLotteryResults.collectAsStateWithLifecycle()
     val hasUnreadMail by viewModel.hasUnreadMail.collectAsStateWithLifecycle()
     RefreshOnReturnToForeground(viewModel::refreshAttendance)
