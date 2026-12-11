@@ -271,7 +271,6 @@ import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
-import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.RichTextAppearance
@@ -861,7 +860,6 @@ fun PostDetailScreen(
                     )
                 }
                 val error = state.error
-                val pressHaptics = rememberPlatformHaptics()
                 // A thread already on screen stays there through the site's check: one short strip
                 // says the page is the cached copy, and offers the web view for the latest.
                 val staleBanner = stringResource(Res.string.security_check_stale_banner)
@@ -915,7 +913,6 @@ fun PostDetailScreen(
                         AdaptivePullToRefreshBox(
                             isRefreshing = state.isRefreshing || state.isPrepending,
                             onRefresh = {
-                                pressHaptics.refreshTriggered()
                                 if (state.firstLoadedPage > 1) loadPrevious() else onPullRefresh()
                             },
                             modifier = Modifier.liquidGlassBackdropSource(threadBackdrop),

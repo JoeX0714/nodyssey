@@ -567,7 +567,7 @@ fun PostListScreen(
     }
     val pressHaptics = rememberPlatformHaptics()
     val refreshFeed: () -> Unit = {
-        pressHaptics.refreshTriggered()
+        pressHaptics.lightTap()
         val resetToFirstPage = state.startPage > FIRST_PAGE
         manualRefreshPending = true
         awaitingFirstPageReset = resetToFirstPage
@@ -1035,13 +1035,9 @@ private fun BoardFeed(
                 size = if (compact) CompactCardAvatarSize else CardAvatarSize,
                 urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
             )
-            val pressHaptics = rememberPlatformHaptics()
             AdaptivePullToRefreshBox(
                 isRefreshing = loadStates.refresh is LoadState.Loading,
-                onRefresh = {
-                    pressHaptics.refreshTriggered()
-                    refreshPosts()
-                },
+                onRefresh = refreshPosts,
             ) {
                 LazyColumn(
                     // No bounce: a list under pull-to-refresh has the indicator for that. On

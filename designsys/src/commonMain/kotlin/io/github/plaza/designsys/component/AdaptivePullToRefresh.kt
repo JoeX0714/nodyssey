@@ -17,9 +17,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +68,7 @@ fun AdaptivePullToRefreshBox(
     threshold: Dp = PullToRefreshDefaults.PositionalThreshold,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    PullThresholdHaptics(state, isRefreshing, enabled)
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
@@ -77,6 +80,31 @@ fun AdaptivePullToRefreshBox(
         threshold = threshold,
         content = content,
     )
+}
+
+/** Emits feedback on the upward crossing for either end of a list. */
+@Composable
+fun PullThresholdHaptics(
+    state: PullToRefreshState,
+    isRefreshing: Boolean,
+    enabled: Boolean,
+) {
+    if (!nativeControls || !enabled || isRefreshing) return
+    val haptics = rememberPlatformHaptics()
+    LaunchedEffect(state, haptics) {
+        var armed = !state.isAnimating && state.distanceFraction < 1f
+        snapshotFlow { if (state.isAnimating) null else state.distanceFraction }.collect { fraction ->
+            when {
+                // Parking or retracting the indicator is not a drag.
+                fraction == null -> armed = false
+                fraction < 0.85f -> armed = true
+                armed && fraction >= 1f -> {
+                    armed = false
+                    haptics.refreshTriggered()
+                }
+            }
+        }
+    }
 }
 
 /**

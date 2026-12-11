@@ -23,6 +23,7 @@ import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.backdropGlass
 import io.github.plaza.designsys.theme.floatShadow
 import io.github.plaza.designsys.theme.glassChromeSurface
+import io.github.plaza.designsys.theme.nativeControls
 
 /**
  * The app's one extended FAB: Material's, at Material's own size, in `primaryContainer` at a
@@ -57,6 +58,16 @@ fun PlazaExtendedFab(
         } else {
             primaryContainer
         }
+    val haptics = rememberPlatformHaptics()
+    val handleClick: () -> Unit =
+        if (nativeControls) {
+            {
+                haptics.mediumTap()
+                onClick()
+            }
+        } else {
+            onClick
+        }
     val shape = FloatingCapsuleShape
     AdaptiveGlassButton(
         action = GlassAction(
@@ -64,48 +75,51 @@ fun PlazaExtendedFab(
             title = text.takeIf { expanded },
             symbol = nativeSymbol,
             prominent = true,
-            onClick = onClick,
+            onClick = handleClick,
         ),
         modifier = modifier.heightIn(min = PlazaFabHeight).widthIn(min = PlazaFabHeight),
     ) {
-        ExtendedFloatingActionButton(
-            text = {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES),
-                )
-            },
-            icon = { PlazaIcon(icon, contentDescription = null) },
-            onClick = onClick,
-            expanded = expanded,
-            shape = shape,
-            containerColor = container,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            modifier = modifier
-                .then(
-                    if (layers.backdropGlass) {
-                        Modifier
-                            .liquidGlassInteractive(shape)
-                            .glassChromeSurface(
-                                layers = layers,
-                                darkTheme = darkTheme,
-                                shape = shape,
-                                elevated = true,
-                                backdrop = backdrop,
-                                hueTint = MaterialTheme.colorScheme.primary,
-                                surfaceTint = lerp(
-                                    primaryContainer,
-                                    MaterialTheme.colorScheme.primary,
-                                    if (darkTheme) 0.16f else 0.10f,
-                                ).copy(alpha = if (darkTheme) 0.46f else 0.48f),
-                            )
-                    } else {
-                        Modifier.floatShadow(shape, layers.shadows)
-                    },
-                )
-                .semantics { contentDescription = text },
-        )
+        PressHighlight(shape, pressScale = 0.96f) { source, highlight ->
+            ExtendedFloatingActionButton(
+                text = {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES),
+                    )
+                },
+                icon = { PlazaIcon(icon, contentDescription = null) },
+                onClick = handleClick,
+                interactionSource = source,
+                expanded = expanded,
+                shape = shape,
+                containerColor = container,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                modifier = modifier.then(highlight)
+                    .then(
+                        if (layers.backdropGlass) {
+                            Modifier
+                                .liquidGlassInteractive(shape)
+                                .glassChromeSurface(
+                                    layers = layers,
+                                    darkTheme = darkTheme,
+                                    shape = shape,
+                                    elevated = true,
+                                    backdrop = backdrop,
+                                    hueTint = MaterialTheme.colorScheme.primary,
+                                    surfaceTint = lerp(
+                                        primaryContainer,
+                                        MaterialTheme.colorScheme.primary,
+                                        if (darkTheme) 0.16f else 0.10f,
+                                    ).copy(alpha = if (darkTheme) 0.46f else 0.48f),
+                                )
+                        } else {
+                            Modifier.floatShadow(shape, layers.shadows)
+                        },
+                    )
+                    .semantics { contentDescription = text },
+            )
+        }
     }
 }
 

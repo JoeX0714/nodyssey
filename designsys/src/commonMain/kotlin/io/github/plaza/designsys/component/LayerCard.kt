@@ -75,7 +75,7 @@ fun LayerCard(
             },
         )
     val border = layers.cardBorderStroke
-    val shadowed = modifier.cardShadow(shape, layers.shadows)
+    val shadow = Modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
             modifier = Modifier.fillMaxWidth().padding(contentPadding),
@@ -85,10 +85,18 @@ fun LayerCard(
     }
     if (onClick != null) {
         PressHighlight(shape) { source, highlight ->
-            Card(onClick = onClick, interactionSource = source, modifier = shadowed.then(highlight), shape = shape, colors = colors, border = border, content = body)
+            Card(
+                onClick = onClick,
+                interactionSource = source,
+                modifier = modifier.then(highlight).then(shadow),
+                shape = shape,
+                colors = colors,
+                border = border,
+                content = body,
+            )
         }
     } else {
-        Card(modifier = shadowed, shape = shape, colors = colors, border = border, content = body)
+        Card(modifier = modifier.then(shadow), shape = shape, colors = colors, border = border, content = body)
     }
 }
 

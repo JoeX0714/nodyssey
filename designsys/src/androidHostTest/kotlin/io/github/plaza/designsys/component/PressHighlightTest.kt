@@ -56,7 +56,7 @@ class PressHighlightTest {
         rule.mainClock.autoAdvance = false
         row.performTouchInput { down(center) }
         rule.mainClock.advanceTimeByFrame()
-        val peakRed = 0.9f + 0.1f * inkRed
+        val peakRed = 0.94f + 0.06f * inkRed
         assertEquals(peakRed, red(), 0.008f)
         row.performTouchInput {
             advanceEventTime(40)

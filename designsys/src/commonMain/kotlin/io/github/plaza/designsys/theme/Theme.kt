@@ -71,6 +71,9 @@ val LocalOneHandModeAvailable = staticCompositionLocalOf { true }
  */
 val LocalEinkMode = staticCompositionLocalOf { false }
 
+/** Disables custom motion alongside Material's snap motion scheme. */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
 /**
  * 毛玻璃质感 — the shared subdued palette and floating glass controls. Android uses Compose
  * backdrop rendering and leaves it to the reader; every iOS draws UIKit controls and has it on.
@@ -189,6 +192,7 @@ fun PlazaTheme(
         LocalPlazaFontScale provides fontScale.coerceIn(MIN_TYPE_SCALE, MAX_TYPE_SCALE),
         LocalOneHandMode provides oneHandMode,
         LocalEinkMode provides einkMode,
+        LocalReducedMotion provides (reducedMotion || einkMode),
         LocalFrostedGlass provides activeFrostedGlass,
         // Tonal elevation is a colour difference, and 墨水屏模式's container ladder has none left to
         // make. Turning it off here means a `Surface` handed a `tonalElevation` by some caller does

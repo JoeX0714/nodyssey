@@ -114,7 +114,6 @@ import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
-import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -348,14 +347,10 @@ fun BookmarksScreen(
                         )
                     }
                 }
-                val pressHaptics = rememberPlatformHaptics()
                 AdaptivePullToRefreshBox(
                     isRefreshing = state.isSyncing,
                     indicator = {},
-                    onRefresh = {
-                        pressHaptics.refreshTriggered()
-                        onRetry()
-                    },
+                    onRefresh = onRetry,
                     enabled = !state.inSelection && !state.isSyncing && !state.isAppending,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {

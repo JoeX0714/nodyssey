@@ -9,10 +9,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,7 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.component.AdaptivePullToRefreshIndicator
-import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.PullThresholdHaptics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.pow
@@ -67,18 +65,14 @@ fun BottomPullToRefreshBox(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val pressHaptics = rememberPlatformHaptics()
+    PullThresholdHaptics(state, isRefreshing, enabled)
     val thresholdPx = with(LocalDensity.current) { threshold.toPx() }
-    val latestOnRefresh by rememberUpdatedState(onRefresh)
     val connection = remember(state, scope) { BottomPullToRefreshConnection(scope, state) }
     SideEffect {
         connection.thresholdPx = thresholdPx
         connection.isRefreshing = isRefreshing
         connection.enabled = enabled
-        connection.onRefresh = {
-            pressHaptics.refreshTriggered()
-            latestOnRefresh()
-        }
+        connection.onRefresh = onRefresh
     }
     // The indicator parks at the threshold for as long as the load runs, and retracts when it lands —
     // including the load that ends before the finger is even lifted.

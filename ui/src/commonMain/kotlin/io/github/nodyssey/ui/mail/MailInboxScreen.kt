@@ -131,7 +131,6 @@ import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
-import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -516,7 +515,6 @@ fun MailInboxScreen(
             }
         },
     ) { padding ->
-        val pressHaptics = rememberPlatformHaptics()
         val direction = LocalLayoutDirection.current
         val bottomInset = padding.calculateBottomPadding()
         Box(
@@ -551,10 +549,7 @@ fun MailInboxScreen(
                 }
                 AdaptivePullToRefreshBox(
                     isRefreshing = state.loading,
-                    onRefresh = {
-                        pressHaptics.refreshTriggered()
-                        onRefresh()
-                    },
+                    onRefresh = onRefresh,
                     enabled = state.connected && !state.loadingMore && !state.selectionMode,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {

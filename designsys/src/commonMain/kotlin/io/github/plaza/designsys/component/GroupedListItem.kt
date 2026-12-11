@@ -152,7 +152,7 @@ fun GroupedListItem(
     val supporting: (@Composable () -> Unit)? =
         supportingContent?.let { content -> { ProvideTextStyle(MaterialTheme.typography.labelSmall, content) } }
     val interactive = onClick != null || onLongClick != null || (checked != null && onCheckedChange != null)
-    PressHighlight(shape, enabled = enabled && interactive) { source, highlight ->
+    PressHighlight(shape, enabled = enabled && interactive, pressScale = 1f) { source, highlight ->
         when {
             checked != null && onCheckedChange != null ->
                 SegmentedListItem(
