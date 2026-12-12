@@ -40,7 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -410,14 +410,16 @@ private fun NativeReadingProgress(
     onResume: (() -> Unit)?,
     resolveFloorPreview: (Int) -> ThreadFloorPreview?,
 ) {
-    var requestedFloor by rememberSaveable { mutableIntStateOf(currentFloor) }
+    var sliderPosition by rememberSaveable { mutableFloatStateOf(currentFloor.coerceIn(0, maxFloor).toFloat()) }
+    val requestedFloor = sliderPosition.roundToInt()
     var input by rememberSaveable { mutableStateOf(requestedFloor.toString()) }
-    fun boundedFloor() = requestedFloor.coerceIn(0, maxFloor)
+    fun boundedFloor() = sliderPosition.roundToInt().coerceIn(0, maxFloor)
     val selectedFloor = boundedFloor()
     val haptics = rememberPlatformHaptics()
     val title = stringResource(Res.string.post_reading_progress)
     val closeLabel = stringResource(Res.string.action_close)
     val colors = MaterialTheme.colorScheme
+    val trackColor = if (LocalPlazaDarkTheme.current) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.12f)
     val numberStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_FIGURES)
     val tick = if (maxFloor <= 50) 1 else maxOf(1, maxFloor / 40)
     fun close() {
@@ -453,17 +455,18 @@ private fun NativeReadingProgress(
             }
             AdaptiveNativeSlider(
                 modifier = Modifier.fillMaxWidth(),
-                value = selectedFloor.toFloat(),
+                value = sliderPosition.coerceIn(0f, maxFloor.toFloat()),
                 valueRange = 0f..maxFloor.coerceAtLeast(1).toFloat(),
                 enabled = maxFloor > 0,
-                activeTrackColor = colors.primary,
+                activeTrackColor = trackColor,
+                inactiveTrackColor = trackColor,
                 onValueChange = { value ->
-                    val next = value.roundToInt().coerceIn(0, maxFloor)
                     val previous = boundedFloor()
+                    sliderPosition = value.coerceIn(0f, maxFloor.toFloat())
+                    val next = boundedFloor()
                     if (next != previous && (next == 0 || next == maxFloor || next / tick != previous / tick)) {
                         haptics.selection()
                     }
-                    requestedFloor = next
                     input = next.toString()
                 },
                 onValueChangeFinished = {
@@ -483,7 +486,7 @@ private fun NativeReadingProgress(
             maxFloor = maxFloor,
             onInput = { digits ->
                 input = digits
-                digits.toIntOrNull()?.takeIf { it in 0..maxFloor }?.let { requestedFloor = it }
+                digits.toIntOrNull()?.takeIf { it in 0..maxFloor }?.let { sliderPosition = it.toFloat() }
             },
             onGo = { floor ->
                 haptics.lightTap()

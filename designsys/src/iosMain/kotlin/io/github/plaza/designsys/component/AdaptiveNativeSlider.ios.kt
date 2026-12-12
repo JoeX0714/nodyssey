@@ -36,6 +36,8 @@ actual fun AdaptiveNativeSlider(
 ) {
     val dark = LocalPlazaDarkTheme.current
     val events = remember { SliderEvents() }
+    val minimumTint = remember(activeTrackColor) { activeTrackColor?.toUIColor() }
+    val maximumTint = remember(inactiveTrackColor) { inactiveTrackColor?.toUIColor() }
     UIKitView(
         factory = { UISlider().apply { continuous = true }.also(events::attach) },
         modifier = modifier.heightIn(min = 44.dp),
@@ -51,8 +53,8 @@ actual fun AdaptiveNativeSlider(
             if (slider.minimumValue != valueRange.start) slider.minimumValue = valueRange.start
             if (slider.maximumValue != valueRange.endInclusive) slider.maximumValue = valueRange.endInclusive
             if (!slider.tracking) slider.value = value.coerceIn(valueRange)
-            slider.minimumTrackTintColor = activeTrackColor?.toUIColor()
-            slider.maximumTrackTintColor = inactiveTrackColor?.toUIColor()
+            if (slider.minimumTrackTintColor != minimumTint) slider.minimumTrackTintColor = minimumTint
+            if (slider.maximumTrackTintColor != maximumTint) slider.maximumTrackTintColor = maximumTint
         },
         onRelease = { events.release() },
     )
