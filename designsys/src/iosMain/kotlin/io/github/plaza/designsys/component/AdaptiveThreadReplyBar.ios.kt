@@ -184,7 +184,7 @@ private class ThreadReplyBarHost {
             image = UIImage.systemImageNamed("arrowshape.turn.up.left")
             imagePadding = 8.0
             contentInsets = NSDirectionalEdgeInsetsMake(0.0, 20.0, 0.0, 0.0)
-            baseForegroundColor = UIColor.secondaryLabelColor
+            baseForegroundColor = UIColor.labelColor.colorWithAlphaComponent(0.76)
             preferredSymbolConfigurationForImage = UIImageSymbolConfiguration.configurationWithPointSize(
                 16.0 * scale, weight = UIImageSymbolWeightMedium,
             )

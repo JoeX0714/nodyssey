@@ -1372,7 +1372,7 @@ private fun MessageInputBar(
                 .onFocusChanged { if (it.isFocused) onFieldFocused() },
         )
         AdaptiveGlassButton(
-            action = GlassAction(label = stringResource(Res.string.message_send), onClick = onSend, symbol = "arrow.up", enabled = canSend, prominent = true),
+            action = GlassAction(label = stringResource(Res.string.message_send), onClick = onSend, symbol = "arrow.up", enabled = canSend),
             modifier = Modifier.size(INPUT_CONTROL_SIZE),
         ) {
             FilledIconButton(

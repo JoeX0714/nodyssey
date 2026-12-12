@@ -109,6 +109,7 @@ internal fun ConversationList(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
 ) {
+    val showNewConversationFab = !nativeControls
     val conversations = buildList {
         addAll(state.conversations)
         val known = state.conversations.map { it.uid }.toSet()
@@ -141,7 +142,7 @@ internal fun ConversationList(
                     start = LayerPageGutter,
                     end = LayerPageGutter,
                     top = 12.dp,
-                    bottom = FAB_CLEARANCE + bottomInset,
+                    bottom = (if (showNewConversationFab) FAB_CLEARANCE else 12.dp) + bottomInset,
                 ),
             ) {
                 // Each pinned conversation is a card on its own, so a second one — which the site
@@ -182,16 +183,18 @@ internal fun ConversationList(
             }
         }
 
-        PlazaExtendedFab(
-            text = stringResource(Res.string.messages_new_conversation),
-            icon = Icons.Default.Edit,
-            nativeSymbol = "square.and.pencil",
-            onClick = onNewConversation,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = bottomInset)
-                .padding(Spacing.lg),
-        )
+        if (showNewConversationFab) {
+            PlazaExtendedFab(
+                text = stringResource(Res.string.messages_new_conversation),
+                icon = Icons.Default.Edit,
+                nativeSymbol = "square.and.pencil",
+                onClick = onNewConversation,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = bottomInset)
+                    .padding(Spacing.lg),
+            )
+        }
     }
 
     if (state.newConversation.isVisible) {

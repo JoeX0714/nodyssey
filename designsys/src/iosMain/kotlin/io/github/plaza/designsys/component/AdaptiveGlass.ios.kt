@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -39,6 +38,7 @@ import platform.QuartzCore.kCACornerCurveContinuous
 import platform.UIKit.NSDirectionalEdgeInsetsMake
 import platform.UIKit.NSDirectionalRectEdgeLeading
 import platform.UIKit.NSDirectionalRectEdgeTrailing
+import platform.UIKit.NSForegroundColorAttributeName
 import platform.UIKit.NSLayoutConstraint
 import platform.UIKit.NSLineBreakByClipping
 import platform.UIKit.NSLineBreakByTruncatingTail
@@ -55,6 +55,7 @@ import platform.UIKit.UIButtonConfigurationCornerStyleCapsule
 import platform.UIKit.UIButtonConfigurationSize
 import platform.UIKit.UIButtonConfigurationTitleAlignment
 import platform.UIKit.UIColor
+import platform.UIKit.UIControlStateDisabled
 import platform.UIKit.UIFont
 import platform.UIKit.UIFontMetrics
 import platform.UIKit.UIImage
@@ -95,6 +96,11 @@ internal val NativeGlassInterop = UIKitInteropProperties(
 
 internal data class GlassTint(val clear: Boolean, val surface: Color)
 
+private val GlassAction.available: Boolean get() = enabled && !loading
+
+private fun disabledLabelColor(dark: Boolean): UIColor =
+    UIColor.labelColor.colorWithAlphaComponent(if (dark) 0.56 else 0.58)
+
 @Composable
 internal fun currentGlassTint(): GlassTint {
     val tint = LocalLiquidGlassTint.current.coerceIn(0f, 1f)
@@ -127,8 +133,9 @@ actual fun AdaptiveGlassButton(
     val glass = if (nativeGlassAvailable && !action.quietPill && !action.wordmark) currentGlassTint() else null
     val background = when {
         glass == null -> fillColor
-        action.prominent -> glass.surface.compositeOver(fillColor.copy(alpha = 0.25f))
-        else -> glass.surface
+        !action.prominent -> glass.surface
+        !action.available -> fillColor.copy(alpha = if (dark) 0.36f else 0.42f)
+        else -> fillColor.copy(alpha = if (glass.clear) 0.80f else 0.92f)
     }
     val host = remember { NativeGlassButtonHost(action) }
     val clipHost = remember(host) { NativeClipContainer(host.view) }
@@ -247,10 +254,10 @@ actual fun AdaptiveGlassTopBar(
             } else if (subtitle != null) {
                 item.titleView = subtitledTitleView(title, subtitle, foreground.toUIColor(), scale)
             }
-            item.leftBarButtonItem = back?.barItem(isBack = true) { currentBack }
+            item.leftBarButtonItem = back?.barItem(dark, isBack = true) { currentBack }
             val anchor = WeakReference<UIView>(bar)
             item.rightBarButtonItems = actions.asReversed().map { action ->
-                action.barItem(anchor) { currentActions.firstOrNull { it.label == action.label } }
+                action.barItem(dark, anchor) { currentActions.firstOrNull { it.label == action.label } }
             }
             if (titleAction != null) {
                 item.titleView = UIButton.buttonWithConfiguration(
@@ -377,8 +384,19 @@ internal class NativeGlassButtonHost(
         state.action = action
         view.overrideUserInterfaceStyle = interfaceStyle(dark)
         view.tintColor = accent
-        view.enabled = action.enabled && !action.loading
+        view.enabled = action.available
         view.accessibilityLabel = action.label
+        val foreground = when {
+            action.quietPill || action.wordmark -> null
+            grouped && action.available -> null
+            action.prominent && !grouped -> when {
+                action.available -> UIColor.whiteColor
+                dark -> UIColor.whiteColor.colorWithAlphaComponent(0.78)
+                else -> UIColor.labelColor.colorWithAlphaComponent(0.78)
+            }
+            action.available -> UIColor.labelColor
+            else -> disabledLabelColor(dark)
+        }
         view.configuration = when {
             action.quietPill -> UIButtonConfiguration.filledButtonConfiguration().apply {
                 cornerStyle = UIButtonConfigurationCornerStyleCapsule
@@ -394,6 +412,11 @@ internal class NativeGlassButtonHost(
                 if (action.prominent) baseBackgroundColor = fillColor
             }
         }.apply {
+            if (foreground != null) {
+                baseForegroundColor = foreground
+                imageColorTransformer = { foreground }
+                activityIndicatorColorTransformer = { foreground }
+            }
             if (action.compact) buttonSize = UIButtonConfigurationSize.UIButtonConfigurationSizeSmall
             title = action.title
             subtitle = action.subtitle
@@ -413,7 +436,7 @@ internal class NativeGlassButtonHost(
                     ) * scale,
                 weight = when {
                     action.quietPill -> UIImageSymbolWeightMedium
-                    pullDown -> UIImageSymbolWeightSemibold
+                    pullDown || action.symbol == "arrow.up" -> UIImageSymbolWeightSemibold
                     else -> UIImageSymbolWeightRegular
                 },
             )
@@ -439,7 +462,8 @@ internal class NativeGlassButtonHost(
                 } else {
                     UIFont.systemFontOfSize(15.0 * scale)
                 }
-                attributes.orEmpty() + (platform.UIKit.NSFontAttributeName to UIFontMetrics.defaultMetrics.scaledFontForFont(font))
+                val styled = attributes.orEmpty() + (platform.UIKit.NSFontAttributeName to UIFontMetrics.defaultMetrics.scaledFontForFont(font))
+                if (foreground == null) styled else styled + (NSForegroundColorAttributeName to foreground)
             }
         }
         val currentState = state
@@ -759,6 +783,7 @@ private fun pinToolbarStack(child: UIView, parent: UIView, inset: Double, vertic
 }
 
 private fun GlassAction.barItem(
+    dark: Boolean,
     anchor: WeakReference<UIView>? = null,
     isBack: Boolean = false,
     current: () -> GlassAction?,
@@ -787,7 +812,9 @@ private fun GlassAction.barItem(
             }
         })
     }.apply {
-        enabled = this@barItem.enabled
+        enabled = this@barItem.available
+        if (!this@barItem.prominent) tintColor = UIColor.labelColor
+        setTitleTextAttributes(mapOf(NSForegroundColorAttributeName to disabledLabelColor(dark)), forState = UIControlStateDisabled)
         accessibilityLabel = label
     }
 }
