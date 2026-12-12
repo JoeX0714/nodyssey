@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,6 +171,8 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorder
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.readableWidth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -266,11 +269,28 @@ fun SearchScreen(
 ) {
     var showOptionsSheet by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    fun clearSearchFocus() {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+    fun dismissKeyboard() {
+        clearSearchFocus()
+        scope.launch {
+            yield()
+            clearSearchFocus()
+        }
+    }
+    fun openOptions() {
+        dismissKeyboard()
+        showOptionsSheet = true
+    }
     val canOpenPostLink by remember(queryState) {
         derivedStateOf { searchPostLink(queryState.text.toString()) != null }
     }
     val submitSearch: () -> Unit = {
-        focusManager.clearFocus()
+        dismissKeyboard()
         onSearch()
     }
 
@@ -307,6 +327,7 @@ fun SearchScreen(
      * the screen with no gesture left that could bring it back.
      */
     LaunchedEffect(state.submittedQuery, state.target, state.selectedBoard, state.sort) {
+        if (state.submittedQuery != null) clearSearchFocus()
         headerScrollBehavior.state.heightOffset = 0f
         headerScrollBehavior.state.contentOffset = 0f
         navigationBarScrollConnection.reveal()
@@ -338,15 +359,7 @@ fun SearchScreen(
                     onSearch = submitSearch,
                     // The users tab has no scope to set — the site matches a name fragment and
                     // returns the lot — so there is nothing for the button to open there.
-                    onOpenOptions =
-                    if (state.target == SearchTarget.POSTS && !canOpenPostLink) {
-                        {
-                            focusManager.clearFocus()
-                            showOptionsSheet = true
-                        }
-                    } else {
-                        null
-                    },
+                    onOpenOptions = if (state.target == SearchTarget.POSTS && !canOpenPostLink) ::openOptions else null,
                     optionsActive = state.hasCustomOptions,
                 )
 
@@ -365,7 +378,7 @@ fun SearchScreen(
                 if (state.submittedQuery != null && state.target == SearchTarget.POSTS) {
                     ResultScopeRow(
                         state = state,
-                        onOpenOptions = { showOptionsSheet = true },
+                        onOpenOptions = ::openOptions,
                         onBoardChange = onBoardChange,
                         onSortChange = onSortChange,
                     )
@@ -379,7 +392,10 @@ fun SearchScreen(
                 SearchHistory(
                     searches = state.searchHistory.filter { it.target == state.target },
                     boards = state.boards,
-                    onHistoryClick = onHistoryClick,
+                    onHistoryClick = { entry ->
+                        dismissKeyboard()
+                        onHistoryClick(entry)
+                    },
                     onRemoveHistory = onRemoveHistory,
                     onClearHistory = onClearHistory,
                 )
@@ -430,6 +446,7 @@ fun SearchScreen(
             onDismiss = { showOptionsSheet = false },
             onApply = { board, sort ->
                 showOptionsSheet = false
+                dismissKeyboard()
                 onApplyOptions(board, sort)
             },
         )
