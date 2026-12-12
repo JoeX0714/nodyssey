@@ -45,6 +45,7 @@ import platform.UIKit.NSLineBreakByTruncatingTail
 import platform.UIKit.UIAccessibilityAnnouncementNotification
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityPostNotification
+import platform.UIKit.UIAccessibilityTraitNotEnabled
 import platform.UIKit.UIAction
 import platform.UIKit.UIBarButtonItem
 import platform.UIKit.UIBlurEffect
@@ -55,7 +56,6 @@ import platform.UIKit.UIButtonConfigurationCornerStyleCapsule
 import platform.UIKit.UIButtonConfigurationSize
 import platform.UIKit.UIButtonConfigurationTitleAlignment
 import platform.UIKit.UIColor
-import platform.UIKit.UIControlStateDisabled
 import platform.UIKit.UIFont
 import platform.UIKit.UIFontMetrics
 import platform.UIKit.UIImage
@@ -81,6 +81,7 @@ import platform.UIKit.UIViewAnimationOptionAllowUserInteraction
 import platform.UIKit.UIViewAnimationOptionCurveEaseOut
 import platform.UIKit.UIVisualEffectView
 import platform.UIKit.accessibilityLabel
+import platform.UIKit.accessibilityTraits
 import platform.UIKit.labelColor
 import platform.UIKit.secondaryLabelColor
 import platform.UIKit.systemRedColor
@@ -254,10 +255,10 @@ actual fun AdaptiveGlassTopBar(
             } else if (subtitle != null) {
                 item.titleView = subtitledTitleView(title, subtitle, foreground.toUIColor(), scale)
             }
-            item.leftBarButtonItem = back?.barItem(dark, isBack = true) { currentBack }
+            item.leftBarButtonItem = back?.barItem(isBack = true) { currentBack }
             val anchor = WeakReference<UIView>(bar)
             item.rightBarButtonItems = actions.asReversed().map { action ->
-                action.barItem(dark, anchor) { currentActions.firstOrNull { it.label == action.label } }
+                action.barItem(anchor) { currentActions.firstOrNull { it.label == action.label } }
             }
             if (titleAction != null) {
                 item.titleView = UIButton.buttonWithConfiguration(
@@ -388,14 +389,9 @@ internal class NativeGlassButtonHost(
         view.accessibilityLabel = action.label
         val foreground = when {
             action.quietPill || action.wordmark -> null
-            grouped && action.available -> null
-            action.prominent && !grouped -> when {
-                action.available -> UIColor.whiteColor
-                dark -> UIColor.whiteColor.colorWithAlphaComponent(0.78)
-                else -> UIColor.labelColor.colorWithAlphaComponent(0.78)
-            }
-            action.available -> UIColor.labelColor
-            else -> disabledLabelColor(dark)
+            grouped -> if (action.available) null else disabledLabelColor(dark)
+            action.prominent -> UIColor.whiteColor
+            else -> UIColor.labelColor
         }
         view.configuration = when {
             action.quietPill -> UIButtonConfiguration.filledButtonConfiguration().apply {
@@ -436,7 +432,7 @@ internal class NativeGlassButtonHost(
                     ) * scale,
                 weight = when {
                     action.quietPill -> UIImageSymbolWeightMedium
-                    pullDown || action.symbol == "arrow.up" -> UIImageSymbolWeightSemibold
+                    pullDown -> UIImageSymbolWeightSemibold
                     else -> UIImageSymbolWeightRegular
                 },
             )
@@ -783,7 +779,6 @@ private fun pinToolbarStack(child: UIView, parent: UIView, inset: Double, vertic
 }
 
 private fun GlassAction.barItem(
-    dark: Boolean,
     anchor: WeakReference<UIView>? = null,
     isBack: Boolean = false,
     current: () -> GlassAction?,
@@ -798,7 +793,10 @@ private fun GlassAction.barItem(
                     it.get()
                 }
             }) + items.map { item ->
-                item.uiAction { current()?.menu?.firstOrNull { it.label == item.label && it.enabled }?.onClick?.invoke() }
+                item.uiAction {
+                    current()?.takeIf { it.available }
+                        ?.menu?.firstOrNull { it.label == item.label && it.enabled }?.onClick?.invoke()
+                }
             },
         )
     }
@@ -806,15 +804,17 @@ private fun GlassAction.barItem(
         UIBarButtonItem(image = symbol?.let { UIImage.systemImageNamed(it) }, menu = nativeMenu)
     } else {
         UIBarButtonItem(primaryAction = UIAction.actionWithTitle(label, symbol?.let { UIImage.systemImageNamed(it) }, null) {
-            current()?.takeIf { it.enabled && !it.loading }?.let { action ->
+            current()?.takeIf { it.available }?.let { action ->
                 if (isBack) iosPlatformHaptics.lightTap()
                 action.onClick()
             }
         })
     }.apply {
-        enabled = this@barItem.available
-        if (!this@barItem.prominent) tintColor = UIColor.labelColor
-        setTitleTextAttributes(mapOf(NSForegroundColorAttributeName to disabledLabelColor(dark)), forState = UIControlStateDisabled)
+        enabled = nativeMenu == null || this@barItem.available
+        if (nativeMenu == null || !this@barItem.prominent) tintColor = UIColor.labelColor
+        if (nativeMenu == null && !this@barItem.available) {
+            accessibilityTraits = accessibilityTraits or UIAccessibilityTraitNotEnabled
+        }
         accessibilityLabel = label
     }
 }
