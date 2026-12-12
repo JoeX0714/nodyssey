@@ -15,13 +15,18 @@ import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
+import kotlinx.cinterop.readValue
+import platform.CoreGraphics.CGRectZero
+import platform.UIKit.NSLayoutConstraint
 import platform.UIKit.UIAction
+import platform.UIKit.UIColor
 import platform.UIKit.UIControlEventTouchCancel
 import platform.UIKit.UIControlEventTouchDown
 import platform.UIKit.UIControlEventTouchUpInside
 import platform.UIKit.UIControlEventTouchUpOutside
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UISlider
+import platform.UIKit.UIView
 
 @Composable
 actual fun AdaptiveNativeSlider(
@@ -36,19 +41,20 @@ actual fun AdaptiveNativeSlider(
 ) {
     val dark = LocalPlazaDarkTheme.current
     val events = remember { SliderEvents() }
-    val minimumTint = remember(activeTrackColor) { activeTrackColor?.toUIColor() }
-    val maximumTint = remember(inactiveTrackColor) { inactiveTrackColor?.toUIColor() }
+    val minimumTint = remember(activeTrackColor) { activeTrackColor?.toTrackTint() }
+    val maximumTint = remember(inactiveTrackColor) { inactiveTrackColor?.toTrackTint() }
     UIKitView(
-        factory = { UISlider().apply { continuous = true }.also(events::attach) },
-        modifier = modifier.heightIn(min = 44.dp),
+        factory = { SliderContainer().also { events.attach(it.slider) } },
+        modifier = modifier.heightIn(min = 56.dp),
         properties = UIKitInteropProperties(
             interactionMode = UIKitInteropInteractionMode.NonCooperative,
             isNativeAccessibilityEnabled = true,
         ),
-        update = { slider ->
+        update = { container ->
+            val slider = container.slider
             events.onChange = onValueChange
             events.onFinish = onValueChangeFinished
-            slider.overrideUserInterfaceStyle = interfaceStyle(dark)
+            container.overrideUserInterfaceStyle = interfaceStyle(dark)
             slider.enabled = enabled
             if (slider.minimumValue != valueRange.start) slider.minimumValue = valueRange.start
             if (slider.maximumValue != valueRange.endInclusive) slider.maximumValue = valueRange.endInclusive
@@ -58,6 +64,29 @@ actual fun AdaptiveNativeSlider(
         },
         onRelease = { events.release() },
     )
+}
+
+private fun Color.toTrackTint(): UIColor = if (this == Color.Transparent) UIColor.clearColor else toUIColor()
+
+private class SliderContainer : UIView(frame = CGRectZero.readValue()) {
+    val slider = UISlider().apply {
+        continuous = true
+        clipsToBounds = false
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    init {
+        backgroundColor = UIColor.clearColor
+        clipsToBounds = false
+        addSubview(slider)
+        NSLayoutConstraint.activateConstraints(
+            listOf(
+                slider.leadingAnchor.constraintEqualToAnchor(leadingAnchor, constant = 14.0),
+                slider.trailingAnchor.constraintEqualToAnchor(trailingAnchor, constant = -14.0),
+                slider.centerYAnchor.constraintEqualToAnchor(centerYAnchor),
+            ),
+        )
+    }
 }
 
 private class SliderEvents {

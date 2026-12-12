@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -399,6 +400,27 @@ internal fun ThreadFloorJumpSheet(
     }
 }
 
+private const val SLIDER_EDGE = 0.02f
+
+private fun sliderPositionToFloor(position: Float, maxFloor: Int): Int {
+    if (maxFloor <= 0) return 0
+    if (maxFloor == 1) return if (position >= 0.5f) 1 else 0
+    val fraction = (position / maxFloor).coerceIn(0f, 1f)
+    if (fraction <= SLIDER_EDGE) return 0
+    if (fraction >= 1f - SLIDER_EDGE) return maxFloor
+    if (maxFloor == 2) return 1
+    val interior = ((fraction - SLIDER_EDGE) / (1f - 2f * SLIDER_EDGE)).coerceIn(0f, 1f)
+    return 1 + (interior * (maxFloor - 2)).roundToInt()
+}
+
+private fun floorToSliderPosition(floor: Int, maxFloor: Int): Float {
+    if (maxFloor <= 0 || floor <= 0) return 0f
+    if (floor >= maxFloor) return maxFloor.toFloat()
+    if (maxFloor == 2) return 1f
+    val interior = (floor - 1).toFloat() / (maxFloor - 2)
+    return maxFloor * (SLIDER_EDGE + (1f - 2f * SLIDER_EDGE) * interior)
+}
+
 @Composable
 private fun NativeReadingProgress(
     currentFloor: Int,
@@ -410,16 +432,16 @@ private fun NativeReadingProgress(
     onResume: (() -> Unit)?,
     resolveFloorPreview: (Int) -> ThreadFloorPreview?,
 ) {
-    var sliderPosition by rememberSaveable { mutableFloatStateOf(currentFloor.coerceIn(0, maxFloor).toFloat()) }
-    val requestedFloor = sliderPosition.roundToInt()
+    var requestedFloor by rememberSaveable { mutableIntStateOf(currentFloor) }
     var input by rememberSaveable { mutableStateOf(requestedFloor.toString()) }
-    fun boundedFloor() = sliderPosition.roundToInt().coerceIn(0, maxFloor)
+    var sliderPosition by remember(maxFloor) { mutableFloatStateOf(floorToSliderPosition(requestedFloor, maxFloor)) }
+    fun boundedFloor() = requestedFloor.coerceIn(0, maxFloor)
     val selectedFloor = boundedFloor()
     val haptics = rememberPlatformHaptics()
     val title = stringResource(Res.string.post_reading_progress)
     val closeLabel = stringResource(Res.string.action_close)
     val colors = MaterialTheme.colorScheme
-    val trackColor = if (LocalPlazaDarkTheme.current) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.12f)
+    val rowModifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
     val numberStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_FIGURES)
     val tick = if (maxFloor <= 50) 1 else maxOf(1, maxFloor / 40)
     fun close() {
@@ -428,18 +450,19 @@ private fun NativeReadingProgress(
     }
     Column(
         modifier = Modifier.fillMaxWidth()
-            .padding(top = 4.dp, start = 20.dp, end = 20.dp, bottom = 16.dp)
+            .padding(top = 4.dp, bottom = 16.dp)
             .semantics { paneTitle = title },
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(rowModifier, contentAlignment = Alignment.Center) {
+            val closeModifier = Modifier.align(Alignment.CenterStart).size(40.dp)
             AdaptiveGlassButton(
                 action = GlassAction(closeLabel, ::close, symbol = "xmark"),
-                modifier = Modifier.align(Alignment.CenterStart).size(36.dp),
+                modifier = closeModifier,
             ) {
                 Surface(
                     onClick = ::close,
-                    modifier = Modifier.align(Alignment.CenterStart).size(36.dp),
+                    modifier = closeModifier,
                     shape = CircleShape,
                     color = LocalPlazaLayers.current.raised,
                 ) {
@@ -449,24 +472,25 @@ private fun NativeReadingProgress(
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         Column {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(rowModifier, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(Res.string.post_reading_current, selectedFloor), style = numberStyle, fontWeight = FontWeight.SemiBold)
                 Text(stringResource(Res.string.post_reading_total, maxFloor), style = numberStyle, color = colors.onSurfaceVariant)
             }
             AdaptiveNativeSlider(
-                modifier = Modifier.fillMaxWidth(),
-                value = sliderPosition.coerceIn(0f, maxFloor.toFloat()),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                value = sliderPosition,
                 valueRange = 0f..maxFloor.coerceAtLeast(1).toFloat(),
                 enabled = maxFloor > 0,
-                activeTrackColor = trackColor,
-                inactiveTrackColor = trackColor,
+                activeTrackColor = colors.primary,
+                inactiveTrackColor = null,
                 onValueChange = { value ->
                     val previous = boundedFloor()
                     sliderPosition = value.coerceIn(0f, maxFloor.toFloat())
-                    val next = boundedFloor()
+                    val next = sliderPositionToFloor(sliderPosition, maxFloor)
                     if (next != previous && (next == 0 || next == maxFloor || next / tick != previous / tick)) {
                         haptics.selection()
                     }
+                    requestedFloor = next
                     input = next.toString()
                 },
                 onValueChangeFinished = {
@@ -477,22 +501,27 @@ private fun NativeReadingProgress(
                     }
                 },
             )
-            FloorShortcuts(maxFloor, onOriginal, onLatest, onResume)
+            Box(rowModifier) { FloorShortcuts(maxFloor, onOriginal, onLatest, onResume) }
         }
         val preview = remember(selectedFloor, resolveFloorPreview) { resolveFloorPreview(selectedFloor) }
-        FloorPreviewCard(selectedFloor, preview)
-        FloorEntry(
-            input = if (requestedFloor != selectedFloor && input.toIntOrNull() == requestedFloor) selectedFloor.toString() else input,
-            maxFloor = maxFloor,
-            onInput = { digits ->
-                input = digits
-                digits.toIntOrNull()?.takeIf { it in 0..maxFloor }?.let { sliderPosition = it.toFloat() }
-            },
-            onGo = { floor ->
-                haptics.lightTap()
-                onGo(floor)
-            },
-        )
+        Column(rowModifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            FloorPreviewCard(selectedFloor, preview)
+            FloorEntry(
+                input = if (requestedFloor != selectedFloor && input.toIntOrNull() == requestedFloor) selectedFloor.toString() else input,
+                maxFloor = maxFloor,
+                onInput = { digits ->
+                    input = digits
+                    digits.toIntOrNull()?.takeIf { it in 0..maxFloor }?.let { floor ->
+                        requestedFloor = floor
+                        sliderPosition = floorToSliderPosition(floor, maxFloor)
+                    }
+                },
+                onGo = { floor ->
+                    haptics.lightTap()
+                    onGo(floor)
+                },
+            )
+        }
     }
 }
 
