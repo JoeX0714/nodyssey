@@ -61,6 +61,7 @@ actual fun AdaptiveNativeSlider(
 ) {
     val dark = LocalPlazaDarkTheme.current
     val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberPlatformHaptics()
     val active = activeTrackColor ?: MaterialTheme.colorScheme.primary
     val inactive = inactiveTrackColor ?: if (dark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.12f)
     val span = valueRange.endInclusive - valueRange.start
@@ -112,6 +113,7 @@ actual fun AdaptiveNativeSlider(
                     var pointer = down.id
                     var pointerOffset = if (grabbedThumb) thumbCenter - down.position.x else 0f
                     var lastX = down.position.x + pointerOffset
+                    var overscrollHapticEdge = 0
                     fun moveTo(positionX: Float) {
                         val raw = if (travel > 0f) {
                             (positionX - (trackLeft + halfWidth)) / travel
@@ -119,11 +121,19 @@ actual fun AdaptiveNativeSlider(
                             (positionX - trackLeft) / trackWidth
                         }
                         val excess = raw - raw.coerceIn(0f, 1f)
+                        val edge = sign(excess).toInt()
+                        if (edge != 0 && edge != overscrollHapticEdge) {
+                            overscrollHapticEdge = edge
+                            haptics.lightTap()
+                        } else if (raw in 0.03f..0.97f) {
+                            overscrollHapticEdge = 0
+                        }
                         overscrollTarget = sign(excess) * (1f - exp(-abs(excess) * 4f)) * 8.dp.toPx()
                         changeValue(valueRange.start + span * raw.coerceIn(0f, 1f))
                     }
                     isDragging = true
                     try {
+                        haptics.lightTap()
                         if (!grabbedThumb) moveTo(lastX)
                         while (true) {
                             val changes = awaitPointerEvent().changes

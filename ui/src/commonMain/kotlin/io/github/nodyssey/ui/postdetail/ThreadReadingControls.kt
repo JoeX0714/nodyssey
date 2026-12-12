@@ -443,7 +443,7 @@ private fun NativeReadingProgress(
     val colors = MaterialTheme.colorScheme
     val rowModifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
     val numberStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_FIGURES)
-    val tick = if (maxFloor <= 50) 1 else maxOf(1, maxFloor / 40)
+    val tick = if (maxFloor <= 60) 1 else maxOf(1, maxFloor / 50)
     fun close() {
         haptics.lightTap()
         onDismiss()
