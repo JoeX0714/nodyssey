@@ -676,6 +676,9 @@ fun PostDetailScreen(
 
     /** Set while 到最新 is waiting for the last page it just asked for. */
     var pendingBottom by remember { mutableStateOf(false) }
+    var pendingBottomHops by remember { mutableIntStateOf(0) }
+    var pendingBottomTargetPage by remember { mutableIntStateOf(0) }
+    val lastFloor = state.readerLastFloor()
 
     /**
      * 到最新 — the newest floor, which is the foot of the last page rather than its head.
@@ -686,19 +689,55 @@ fun PostDetailScreen(
      * scroll waits for the emission that carries them.
      */
     fun goToLatest() {
-        val last = state.totalPages.coerceAtLeast(1)
-        if (last in state.firstLoadedPage..state.lastLoadedPage) {
+        pendingBottomHops = 0
+        val knownLastPage = maxOf(
+            state.totalPages,
+            lastFloor?.takeUnless { state.onlyAuthor }?.let(NodeSeekSite::pageOfFloor) ?: 1,
+        ).coerceAtLeast(1)
+        if (knownLastPage in state.firstLoadedPage..state.lastLoadedPage && !state.hasNextPage) {
+            pendingBottom = false
             scope.launch { listState.animateScrollToItem(state.lastItemIndex) }
         } else {
             pendingBottom = true
-            onLoadPage(last)
+            pendingBottomTargetPage = knownLastPage
+            onLoadPage(knownLastPage)
         }
     }
-    LaunchedEffect(pendingBottom, state.lastLoadedPage, state.comments.size) {
+    val skipPageStart = pendingBottom && state.pendingScroll?.floor == null
+    LaunchedEffect(
+        pendingBottom,
+        pendingBottomTargetPage,
+        state.firstLoadedPage,
+        state.lastLoadedPage,
+        state.totalPages,
+        state.comments.size,
+        state.commentPages,
+        state.isLoading,
+        state.error,
+        state.isAppending,
+        state.isPrepending,
+    ) {
         if (!pendingBottom) return@LaunchedEffect
-        if (state.lastLoadedPage < state.totalPages || state.comments.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem(state.lastItemIndex)
-        pendingBottom = false
+        if (state.isLoading || state.isAppending || state.isPrepending) return@LaunchedEffect
+        if (state.error != null) {
+            pendingBottom = false
+            return@LaunchedEffect
+        }
+        val targetArrived = pendingBottomTargetPage in state.firstLoadedPage..state.lastLoadedPage &&
+            (state.comments.isEmpty() || state.commentPages.any { it >= pendingBottomTargetPage })
+        if (!targetArrived) return@LaunchedEffect
+        if (skipPageStart && state.pendingScroll != null) onScrollHandled()
+        if (state.lastLoadedPage < state.totalPages && pendingBottomHops < 2) {
+            pendingBottomHops += 1
+            pendingBottomTargetPage = state.totalPages
+            onLoadPage(state.totalPages)
+            return@LaunchedEffect
+        }
+        try {
+            if (state.comments.isNotEmpty()) listState.scrollToItem(state.lastItemIndex)
+        } finally {
+            pendingBottom = false
+        }
     }
 
     /**
@@ -716,6 +755,7 @@ fun PostDetailScreen(
     // never re-run against the content it was waiting for.
     LaunchedEffect(state.pendingScroll, state.commentPages, state.isLoading, state.body != null) {
         val target = state.pendingScroll ?: return@LaunchedEffect
+        if (skipPageStart) return@LaunchedEffect
         // A notification can name a new reply on an already cached page. The cached rows are
         // readable while refreshing, but must not consume the jump before the new snapshot lands.
         if (state.isLoading) return@LaunchedEffect
@@ -784,7 +824,6 @@ fun PostDetailScreen(
             state.isPrepending ||
             state.isRefreshing ||
             state.isRefreshingTail
-    val lastFloor = state.readerLastFloor()
     val readingItemKeys = remember(state.comments, state.commentPages, state.commentSourcePages, state.firstLoadedPage, state.isAppending, state.showReadingEnd) {
         buildList<Any> {
             add("body")
@@ -808,6 +847,7 @@ fun PostDetailScreen(
                 state.pendingScroll == null && prependAnchor == null && !pendingBottom,
         )
     fun jumpToFloor(floor: String) {
+        pendingBottom = false
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         val index = state.indexOfFloor(number)
         if (index != null) {

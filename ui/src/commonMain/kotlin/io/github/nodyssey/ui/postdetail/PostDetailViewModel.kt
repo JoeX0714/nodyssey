@@ -731,7 +731,11 @@ class PostDetailViewModel(
             if (target <= state.readingView().totalPages) updateState { it.copy(pendingScroll = PendingScroll(target, floor)) }
             return
         }
-        if (target > state.totalPages) return
+        val maxKnownPage = maxOf(
+            state.totalPages,
+            state.readerLastFloor()?.let(NodeSeekSite::pageOfFloor) ?: 1,
+        )
+        if (target > maxKnownPage) return
         val scroll = PendingScroll(target, floor)
         if (target in state.firstLoadedPage..state.lastLoadedPage) {
             updateState { it.copy(pendingScroll = scroll) }
