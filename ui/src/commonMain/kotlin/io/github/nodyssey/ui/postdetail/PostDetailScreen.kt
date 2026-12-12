@@ -1158,9 +1158,12 @@ fun PostDetailScreen(
     }
 
     if (showPageSheet) {
+        val pageLimit = state.totalPages * NodeSeekSite.COMMENTS_PER_PAGE
+        val blockedLabel = if (nativeControls) stringResource(Res.string.post_comment_blocked) else ""
         ThreadFloorJumpSheet(
             currentFloor = currentFloor,
-            maxFloor = maxOf(lastFloor ?: 0, state.totalPages * NodeSeekSite.COMMENTS_PER_PAGE),
+            maxFloor = if (nativeControls) lastFloor ?: maxOf(currentFloor, pageLimit) else maxOf(lastFloor ?: 0, pageLimit),
+            resolveFloorPreview = { state.floorPreview(it, blockedLabel) },
             onDismiss = { showPageSheet = false },
             onGo = { floor ->
                 showPageSheet = false
@@ -1182,6 +1185,22 @@ fun PostDetailScreen(
             },
         )
     }
+}
+
+private fun PostDetailUiState.floorPreview(floor: Int, blockedLabel: String): ThreadFloorPreview? {
+    val content = if (floor == 0) {
+        if (body == null && title.isBlank()) return null
+        body
+    } else {
+        comments.firstOrNull { NodeSeekSite.parseFloorNumber(it.floor) == floor } ?: return null
+    }
+    val blocked = content?.isBlocked == true && !showBlockedContent
+    return ThreadFloorPreview(
+        floor = floor,
+        author = content?.authorName ?: preview?.authorName.orEmpty(),
+        timestamp = content?.createdAtTitle ?: content?.createdAtText,
+        snippet = if (blocked) blockedLabel else content?.nodes.orEmpty().previewSnippet(if (floor == 0) title else ""),
+    )
 }
 
 /** The official layout has no page inset behind its card; the two 1.3.4 layouts each pick their own. */

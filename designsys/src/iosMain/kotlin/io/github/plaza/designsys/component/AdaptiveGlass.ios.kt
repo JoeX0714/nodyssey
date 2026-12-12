@@ -87,16 +87,16 @@ import kotlin.native.ref.WeakReference
 
 // Overlay placement is essential: the default UIKitView cuts a hole in the Metal canvas, so native
 // glass would sample an empty rectangle instead of the Compose content scrolling behind the button.
-private val NativeGlassInterop = UIKitInteropProperties(
+internal val NativeGlassInterop = UIKitInteropProperties(
     interactionMode = UIKitInteropInteractionMode.NonCooperative,
     isNativeAccessibilityEnabled = true,
     placedAsOverlay = true,
 )
 
-private data class GlassTint(val clear: Boolean, val surface: Color)
+internal data class GlassTint(val clear: Boolean, val surface: Color)
 
 @Composable
-private fun currentGlassTint(): GlassTint {
+internal fun currentGlassTint(): GlassTint {
     val tint = LocalLiquidGlassTint.current.coerceIn(0f, 1f)
     val clear = tint < 0.35f
     val alpha = if (clear) 0.08f * tint / 0.35f else 0.08f + 0.50f * (tint - 0.35f) / 0.65f
@@ -641,7 +641,7 @@ internal class NativeGlassNoticeHost {
  * Liquid Glass shaped as a capsule, or with corners up to [maximumRadius], on iOS 26; the system
  * material in the same shape before it, which is what those systems float a control on.
  */
-private class FloatingGlassMaterial(private val interactive: Boolean, maximumRadius: Double) {
+internal class FloatingGlassMaterial(private val interactive: Boolean, maximumRadius: Double) {
     val view = if (nativeGlassAvailable) {
         UIVisualEffectView(effect = null).also { plaza_set_glass_capsule(it, maximumRadius) }
     } else {

@@ -150,6 +150,7 @@
     <string name="post_loading_previous">正在載入第 %1$d 頁…</string>
     <string name="post_new_replies_divider">以下是新回覆</string>
     <string name="post_reply_action">回覆</string>
+    <string name="post_reply_thread">回覆貼文</string>
     <string name="post_edit_action">編輯</string>
     <string name="post_floor_actions">樓層操作</string>
     <string name="post_reply_to">回覆 %1$s</string>
@@ -1929,6 +1930,14 @@
     <string name="post_reading_original">主帖</string>
     <string name="post_reading_original_position">正在讀主帖，點擊跳樓</string>
     <string name="post_floor_jump">跳到樓層</string>
+    <string name="post_reading_progress">閱讀進度</string>
+    <string name="post_reading_current">目前 #%1$d</string>
+    <string name="post_reading_total">共 %1$d 樓</string>
+    <string name="post_reading_first">首篇 #0</string>
+    <string name="post_reading_resume">回到上次</string>
+    <string name="post_reading_latest">最新回覆 #%1$d</string>
+    <string name="post_reading_release">放開後自動跳至該樓層</string>
+    <string name="post_reading_go_to">前往樓層</string>
     <string name="post_floor_entry">樓層號</string>
     <string name="post_loading_earlier">正在載入較早的回覆…</string>
     <string name="post_loaded_scroll_position">已載入回覆的捲動位置</string>

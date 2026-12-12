@@ -176,6 +176,7 @@
     <!-- 帖子里上次读到的地方和新回复之间的分隔线 -->
     <string name="post_new_replies_divider">以下是新回复</string>
     <string name="post_reply_action">回复</string>
+    <string name="post_reply_thread">回复帖子</string>
     <!-- Own floors only. Takes 回复's place on them, as it does on the site — there is no replying
          to yourself there either. -->
     <string name="post_edit_action">编辑</string>
@@ -2229,6 +2230,14 @@
     <string name="post_reading_original">主帖</string>
     <string name="post_reading_original_position">正在读主帖，点击跳楼</string>
     <string name="post_floor_jump">跳到楼层</string>
+    <string name="post_reading_progress">阅读进度</string>
+    <string name="post_reading_current">当前 #%1$d</string>
+    <string name="post_reading_total">共 %1$d 楼</string>
+    <string name="post_reading_first">首帖 #0</string>
+    <string name="post_reading_resume">回到上次</string>
+    <string name="post_reading_latest">最新回复 #%1$d</string>
+    <string name="post_reading_release">松手后自动跳转至该楼层</string>
+    <string name="post_reading_go_to">前往楼层</string>
     <string name="post_floor_entry">楼层号</string>
     <string name="post_loading_earlier">正在加载更早的回复…</string>
     <string name="post_loaded_scroll_position">已加载回复的滚动位置</string>

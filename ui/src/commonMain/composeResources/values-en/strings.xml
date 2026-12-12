@@ -156,6 +156,7 @@
     <string name="post_loading_previous">Loading page %1$d…</string>
     <string name="post_new_replies_divider">New replies</string>
     <string name="post_reply_action">Reply</string>
+    <string name="post_reply_thread">Reply to thread</string>
     <string name="post_edit_action">Edit</string>
     <string name="post_floor_actions">Floor actions</string>
     <string name="post_reply_to">Reply to %1$s</string>
@@ -1937,6 +1938,14 @@
     <string name="post_reading_original">Original post</string>
     <string name="post_reading_original_position">Reading the original post. Tap to jump.</string>
     <string name="post_floor_jump">Jump to floor</string>
+    <string name="post_reading_progress">Reading progress</string>
+    <string name="post_reading_current">Current #%1$d</string>
+    <string name="post_reading_total">%1$d replies</string>
+    <string name="post_reading_first">First #0</string>
+    <string name="post_reading_resume">Resume</string>
+    <string name="post_reading_latest">Latest #%1$d</string>
+    <string name="post_reading_release">Release to jump to this floor</string>
+    <string name="post_reading_go_to">Go to floor</string>
     <string name="post_floor_entry">Floor number</string>
     <string name="post_loading_earlier">Loading earlier replies…</string>
     <string name="post_loaded_scroll_position">Scroll position in loaded replies</string>

@@ -20,6 +20,16 @@ import io.github.plaza.core.richtext.RichNode
  */
 internal fun List<RichNode>.copyableText(): String = blocksText(this, images = true).trim()
 
+private val previewWhitespace = Regex("\\s+")
+
+internal fun List<RichNode>.previewSnippet(fallback: String = ""): String =
+    blocksText(this, images = false)
+        .ifBlank { fallback }
+        .ifBlank { blocksText(this, images = true) }
+        .trim()
+        .replace(previewWhitespace, " ")
+        .take(120)
+
 /**
  * Whether the floor has words or a media link of its own — what decides that 复制正文 is offered.
  *
