@@ -18,8 +18,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
@@ -81,6 +92,11 @@ data class PlazaLayers(
     /** An outline for cards, where shadows cannot be drawn and tone cannot separate them (墨水屏). */
     val cardBorder: Color?,
     /**
+     * Crisp 0.5dp hairline for pure-white light surfaces where the page and cards share the same
+     * white tone. Separate from [cardBorder], which marks 墨水屏's 1dp solid outline.
+     */
+    val surfaceHairline: Color? = null,
+    /**
      * 毛玻璃 — whether navigation bars and floating chrome controls wear a translucent liquid-glass
      * gradient and a directional specular rim highlight. Reading cards and floors remain solid.
      */
@@ -89,6 +105,9 @@ data class PlazaLayers(
     val glassTint: Color = Color.Unspecified,
 )
 
+/** Hairline width for pure-white light surface contours; half of 墨水屏's 1dp outline. */
+internal val SurfaceHairlineWidth: Dp = 0.5.dp
+
 /**
  * [PlazaLayers.cardBorder] as the 1dp stroke a `Surface`, a chip or a `Card` takes — null wherever
  * there is no outline to draw, which is everywhere but 墨水屏.
@@ -96,11 +115,29 @@ data class PlazaLayers(
 val PlazaLayers.cardBorderStroke: BorderStroke?
     get() = cardBorder?.let { BorderStroke(1.dp, it) }
 
+/**
+ * Edge stroke for a card or header control: 墨水屏's 1dp [cardBorderStroke], or pure-white light's
+ * 0.5dp [PlazaLayers.surfaceHairline]; null where tonal contrast separates surfaces on its own.
+ */
+val PlazaLayers.cardOutlineStroke: BorderStroke?
+    get() = cardBorderStroke ?: surfaceHairline?.let { BorderStroke(SurfaceHairlineWidth, it) }
+
 /** [PlazaLayers.cardBorder] around a node that takes no border of its own; nothing where there is none. */
 fun Modifier.cardBorder(
     layers: PlazaLayers,
     shape: Shape,
 ): Modifier = layers.cardBorder?.let { border(1.dp, it, shape) } ?: this
+
+/** [cardOutlineStroke] as a [Modifier] for controls that take no `BorderStroke` parameter of their own. */
+fun Modifier.cardOutline(
+    layers: PlazaLayers,
+    shape: Shape,
+): Modifier =
+    when {
+        layers.cardBorder != null -> border(1.dp, layers.cardBorder, shape)
+        layers.surfaceHairline != null -> border(SurfaceHairlineWidth, layers.surfaceHairline, shape)
+        else -> this
+    }
 
 /**
  * Derives the layers from whichever scheme won — seed, character palette, system or 墨水屏 — so a
@@ -164,6 +201,7 @@ fun plazaLayers(
                 divider = scheme.outlineVariant,
                 shadows = true,
                 cardBorder = null,
+                surfaceHairline = PureWhiteSurfaceHairline,
                 frostedGlass = activeGlass,
                 glassTint = scheme.primary,
             )
@@ -197,12 +235,46 @@ val LocalPlazaLayers = staticCompositionLocalOf { plazaLayers(lightColorScheme()
  */
 private val ShadowInk = Color(0xFF172830)
 
+private val PureWhiteSurfaceHairline = ShadowInk.copy(alpha = 0.08f)
+
+private val CardContactShadow = Shadow(radius = 2.dp, color = ShadowInk, offset = DpOffset(0.dp, 1.dp), alpha = 0.045f)
+private val CardAmbientShadow = Shadow(radius = 16.dp, color = ShadowInk, offset = DpOffset(0.dp, 5.dp), alpha = 0.055f)
+
+private val ControlContactShadow = Shadow(radius = 1.5.dp, color = ShadowInk, offset = DpOffset(0.dp, 0.5.dp), alpha = 0.035f)
+private val ControlAmbientShadow = Shadow(radius = 8.dp, color = ShadowInk, offset = DpOffset(0.dp, 2.dp), alpha = 0.04f)
+
+private val TallCardFallbackStrokeWidth = 0.75.dp
+private val TallCardFallbackStrokeColor = ShadowInk.copy(alpha = 0.08f)
+
 /**
- * A card's shadow — two layers, a tight contact shadow and a wide soft one, because a single blur
- * either looks like a smudge (wide) or like a border (tight).
+ * Maximum padded mask dimension and area for offscreen [DropShadowPainter] rasterization.
  *
- * A plain function of [enabled] rather than a composable modifier: a caller reads
- * [PlazaLayers.shadows] once and passes it, which keeps this an ordinary chain of `dropShadow`s.
+ * A 40,000dp opening post at xxhdpi rasterizes past Android RecordingCanvas's 100MB bitmap limit.
+ * Bounding both dimension (safe under 8192px mobile GPU texture limits) and area (~8M px² ≈ 8MB
+ * Alpha8) keeps every normal card, grouped slice and header control on the soft two-layer painter
+ * while skipping offscreen rasterization for huge nodes.
+ */
+private const val MAX_DROP_SHADOW_DIMENSION_PX = 8_192f
+private const val MAX_DROP_SHADOW_AREA_PX = 8_000_000f
+
+internal fun canUseDropShadow(
+    widthPx: Float,
+    heightPx: Float,
+    maxBlurRadiusPx: Float,
+): Boolean {
+    if (widthPx <= 0f || heightPx <= 0f) return false
+    val padding = maxBlurRadiusPx.coerceAtLeast(0f) * 2f
+    val paddedWidth = widthPx + padding
+    val paddedHeight = heightPx + padding
+    return paddedWidth <= MAX_DROP_SHADOW_DIMENSION_PX &&
+        paddedHeight <= MAX_DROP_SHADOW_DIMENSION_PX &&
+        paddedWidth * paddedHeight <= MAX_DROP_SHADOW_AREA_PX
+}
+
+/**
+ * A card's shadow — two soft layers (tight contact + wide downward ambient) via Compose's
+ * [DropShadowPainter], automatically falling back to a zero-bitmap hairline contour on ultra-tall
+ * cards whose rasterized shadow mask would exceed Android's bitmap limit.
  */
 fun Modifier.cardShadow(
     shape: Shape,
@@ -211,10 +283,108 @@ fun Modifier.cardShadow(
     if (!enabled) {
         this
     } else {
-        this
-            .dropShadow(shape, Shadow(radius = 2.dp, color = ShadowInk, offset = DpOffset(0.dp, 1.dp), alpha = 0.05f))
-            .dropShadow(shape, Shadow(radius = 18.dp, color = ShadowInk, offset = DpOffset(0.dp, 6.dp), alpha = 0.06f))
+        this then LayeredDropShadowElement(shape = shape, contact = CardContactShadow, ambient = CardAmbientShadow)
     }
+
+/**
+ * Tighter, lighter two-layer shadow for compact controls sitting on the page (search pill, sort
+ * button, segmented tab thumb) so they read as crisp objects without casting a wide halo into
+ * nearby header chrome.
+ */
+fun Modifier.controlShadow(
+    shape: Shape,
+    enabled: Boolean,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        this then LayeredDropShadowElement(shape = shape, contact = ControlContactShadow, ambient = ControlAmbientShadow)
+    }
+
+private class LayeredDropShadowElement(
+    private val shape: Shape,
+    private val contact: Shadow,
+    private val ambient: Shadow,
+) : ModifierNodeElement<LayeredDropShadowNode>() {
+    override fun create(): LayeredDropShadowNode = LayeredDropShadowNode(shape, contact, ambient)
+
+    override fun update(node: LayeredDropShadowNode) {
+        node.update(shape, contact, ambient)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "layeredDropShadow"
+        properties["shape"] = shape
+        properties["contact"] = contact
+        properties["ambient"] = ambient
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (other is LayeredDropShadowElement && shape == other.shape && contact == other.contact && ambient == other.ambient)
+
+    override fun hashCode(): Int {
+        var result = shape.hashCode()
+        result = 31 * result + contact.hashCode()
+        result = 31 * result + ambient.hashCode()
+        return result
+    }
+}
+
+private class LayeredDropShadowNode(
+    private var shape: Shape,
+    private var contact: Shadow,
+    private var ambient: Shadow,
+) : Modifier.Node(),
+    DrawModifierNode {
+    private var contactPainter: DropShadowPainter? = null
+    private var ambientPainter: DropShadowPainter? = null
+
+    fun update(
+        shape: Shape,
+        contact: Shadow,
+        ambient: Shadow,
+    ) {
+        if (this.shape != shape || this.contact != contact || this.ambient != ambient) {
+            this.shape = shape
+            this.contact = contact
+            this.ambient = ambient
+            contactPainter = null
+            ambientPainter = null
+            invalidateDraw()
+        }
+    }
+
+    override fun onDetach() {
+        contactPainter = null
+        ambientPainter = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        val maxRadiusPx =
+            maxOf(
+                contact.radius.toPx() + contact.spread.toPx(),
+                ambient.radius.toPx() + ambient.spread.toPx(),
+            )
+        if (canUseDropShadow(size.width, size.height, maxRadiusPx)) {
+            val shadowContext = requireGraphicsContext().shadowContext
+            val ambientDraw =
+                ambientPainter ?: shadowContext.createDropShadowPainter(shape, ambient).also { ambientPainter = it }
+            val contactDraw =
+                contactPainter ?: shadowContext.createDropShadowPainter(shape, contact).also { contactPainter = it }
+            with(ambientDraw) { draw(size) }
+            with(contactDraw) { draw(size) }
+        } else {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+                outline = outline,
+                color = TallCardFallbackStrokeColor,
+                style = Stroke(width = TallCardFallbackStrokeWidth.toPx()),
+            )
+        }
+        drawContent()
+    }
+}
 
 /** One step above [cardShadow]: a FAB, a floating toolbar, a popup menu. */
 fun Modifier.floatShadow(
@@ -396,7 +566,9 @@ fun rememberLiquidGlassBackdrop(
  * active); a no-op otherwise.
  */
 fun Modifier.liquidGlassBackdropSource(backdrop: LayerBackdrop?): Modifier =
-    if (backdrop != null) this.layerBackdrop(backdrop) else this
+    // Backdrop 2.0.1 draws its children both to the screen and to the capture. Reuse the same
+    // display list for both draws, especially when the pager sits inside the navigation capture.
+    if (backdrop != null) layerBackdrop(backdrop).graphicsLayer() else this
 
 /**
  * Full-width frosted matte header backdrop for top app bars (covering the status bar and toolbar

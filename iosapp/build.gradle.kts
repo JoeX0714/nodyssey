@@ -47,9 +47,12 @@ kotlin {
             // an embedded dynamic framework. The cost is link time, paid once per build.
             isStatic = true
 
-            // Keep Release's default speed optimization and performance inlining for parsing,
-            // layout and scrolling on custom/ui-design.
             if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {
+                // Keep performance inlining for Compose layout and scrolling. For a size comparison,
+                // -Pnodyssey.iosSmallBinary=true restores the previous size-first build. It saved
+                // 2.5 MB in the IPA (62,369,024 -> 53,063,360 bytes in the executable) when measured.
+                binaryOption("smallBinary", providers.gradleProperty("nodyssey.iosSmallBinary").orElse("false").get())
+
                 // Kotlin/Native 2.4.20's static-initializer call elimination exhausted a
                 // 5 GB ARM-host heap and did not finish within 64 minutes with 6 GB.
                 // The public phase switch retains initialization calls instead; the

@@ -64,6 +64,8 @@ import io.github.nodyssey.data.OfflineUsage
 import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.common.PageStage
 import io.github.nodyssey.ui.common.PageStageTransition
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
@@ -290,6 +292,8 @@ fun BookmarksScreen(
     // get — and both keep the ordinary 64dp bar. The connection is attached on the same condition,
     // because a bar that is not on screen must not go on eating the list's first 200dp of scroll.
     val oneHanded = !state.inSelection && !state.isSearching
+    val showDownloadAllFab = !state.inSelection && state.offlineAvailable && state.pendingDownloadCount > 0
+    ReportOverlayBottomClearance(if (showDownloadAllFab) FabOverlayBottomClearance else 0.dp)
     Scaffold(
         modifier = modifier.then(if (oneHanded) Modifier.nestedScroll(appBarState.nestedScrollConnection) else Modifier),
         snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
@@ -315,7 +319,7 @@ fun BookmarksScreen(
             }
         },
         floatingActionButton = {
-            if (!state.inSelection && state.offlineAvailable && state.pendingDownloadCount > 0) {
+            if (showDownloadAllFab) {
                 PlazaExtendedFab(
                     text = stringResource(Res.string.bookmarks_download_all, state.pendingDownloadCount),
                     icon = PlazaIcons.DownloadForOffline,

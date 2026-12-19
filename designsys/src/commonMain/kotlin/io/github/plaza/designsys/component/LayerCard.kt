@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
-import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.nativeControls
 
@@ -63,9 +63,7 @@ val LayerPageGutter = 8.dp
  * this way.
  *
  * A Material [Card] underneath rather than a `Box` with a background, so the press ripple, the click
- * semantics and the shape clip are Material's. The shadow is drawn beside it rather than through the
- * card's own `elevation`, because Material's elevation shadow is a single hard-edged ambient shadow
- * the platform draws in its own colour; the design asks for two soft layers in the page's hue.
+ * semantics and the shape clip are Material's. [cardShadow] follows the page's shadow policy.
  */
 @Composable
 fun LayerCard(
@@ -90,7 +88,7 @@ fun LayerCard(
                 else -> layers.card
             },
         )
-    val border = layers.cardBorderStroke ?: iosStandardCardBorder
+    val border = layers.cardOutlineStroke ?: iosStandardCardBorder
     val shadow = Modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
