@@ -1,0 +1,390 @@
+name: Sync Upstream Stable & Build Custom iOS IPA
+
+# Fork-only automation for JoeX0714/nodyssey (`custom/ui-design`).
+# - Tracks ONLY official stable releases from weishiair/nodyssey (`releases/latest`, ignoring all
+#   prereleases / `-test.N` / `-dev.N` / `-ios-test.N` tags).
+# - Merges the new stable tag into `custom/ui-design`, preserving the dual-open iOS identity
+#   (`Nodyssey` / `io.github.nodyssey.calculator`).
+# - If the merge succeeds cleanly, builds an unsigned arm64 Release `.ipa` on macOS and publishes
+#   it under tag `custom-<upstream_tag>` (deliberately not `v*` so upstream `release.yml` never runs).
+# - If the merge hits conflicts, opens a single deduplicated GitHub Issue (triggering GitHub email
+#   notifications) listing the conflicting files and local resolution steps. Once you resolve locally
+#   and push to `custom/ui-design`, the `push` trigger builds and publishes the `.ipa` and closes
+#   the conflict issue automatically.
+on:
+  schedule:
+    # Check upstream every 6 hours (minute 23 to avoid top-of-hour runner queues).
+    - cron: '23 */6 * * *'
+  push:
+    branches: [custom/ui-design]
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Force rebuild and overwrite the current custom-vX.Y.Z IPA release'
+        type: boolean
+        default: false
+      ios_package_runner:
+        description: 'macOS runner for Release iOS IPA archiving'
+        type: choice
+        options: [macos-15-intel, macos-15, macos-26]
+        default: macos-15-intel
+
+concurrency:
+  group: custom-ios-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  UPSTREAM_REPO: weishiair/nodyssey
+  TARGET_BRANCH: custom/ui-design
+  CUSTOM_DISPLAY_NAME: Nodyssey
+  CUSTOM_BUNDLE_ID: io.github.nodyssey.calculator
+
+jobs:
+  sync:
+    if: github.repository == 'JoeX0714/nodyssey'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      build_needed: ${{ steps.check.outputs.build_needed }}
+      upstream_tag: ${{ steps.check.outputs.upstream_tag }}
+      release_tag: ${{ steps.check.outputs.release_tag }}
+      version: ${{ steps.check.outputs.version }}
+      version_code: ${{ steps.check.outputs.version_code }}
+      build_sha: ${{ steps.check.outputs.build_sha }}
+      conflict_issue_number: ${{ steps.check.outputs.conflict_issue_number }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check upstream stable release and sync custom branch
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_BUILD: ${{ inputs.force_build || false }}
+        run: |
+          set -euo pipefail
+
+          # 1. Query upstream's latest STABLE release (GitHub /releases/latest excludes prereleases & drafts).
+          latest_json=$(gh api "repos/${UPSTREAM_REPO}/releases/latest")
+          upstream_tag=$(printf '%s' "$latest_json" | jq -r '.tag_name // empty')
+          is_prerelease=$(printf '%s' "$latest_json" | jq -r '.prerelease')
+          is_draft=$(printf '%s' "$latest_json" | jq -r '.draft')
+          upstream_url=$(printf '%s' "$latest_json" | jq -r '.html_url // empty')
+
+          if [ -z "$upstream_tag" ] || [ "$is_prerelease" = "true" ] || [ "$is_draft" = "true" ]; then
+            echo "No valid stable release found on ${UPSTREAM_REPO}; skipping."
+            echo "build_needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Double-check strict stable tag shape (e.g. v1.4.2, v1.5.0); ignore any -test/-dev/-rc suffix.
+          if ! printf '%s' "$upstream_tag" | grep -qE '^v[0-9]+(\.[0-9]+)*$'; then
+            echo "Latest tag '${upstream_tag}' is not a stable version tag; skipping."
+            echo "build_needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          release_tag="custom-${upstream_tag}"
+          echo "Upstream latest stable: ${upstream_tag} -> Fork release tag: ${release_tag}"
+
+          # Check if an open conflict issue exists for this version (for dedup or auto-closing after build).
+          issue_title="[Sync] 合并上游正式版 ${upstream_tag} 存在代码冲突"
+          existing_issue=$(gh issue list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --search "\"${issue_title}\" in:title" \
+            --json number,title \
+            --jq ".[] | select(.title == \"${issue_title}\") | .number" | head -1 || true)
+          echo "conflict_issue_number=${existing_issue}" >> "$GITHUB_OUTPUT"
+
+          # Fetch the exact upstream tag.
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || \
+            git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "refs/tags/${upstream_tag}:refs/tags/${upstream_tag}"
+
+          release_exists=false
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release_exists=true
+          fi
+
+          # 2. If upstream tag is ALREADY merged into custom/ui-design:
+          if git merge-base --is-ancestor "refs/tags/${upstream_tag}" HEAD; then
+            echo "${upstream_tag} is already merged into ${TARGET_BRANCH}."
+            if [ "$release_exists" = "true" ] && [ "$FORCE_BUILD" != "true" ]; then
+              echo "Release ${release_tag} already exists and force_build is false; nothing to do."
+              echo "build_needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            # 3. Upstream has a newer stable tag -> attempt automatic merge.
+            echo "Attempting to merge ${upstream_tag} into ${TARGET_BRANCH}..."
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+            set +e
+            git merge --no-edit --no-ff "refs/tags/${upstream_tag}" \
+              -m "merge: 自动同步上游正式版 ${upstream_tag}"
+            merge_status=$?
+            set -e
+
+            if [ "$merge_status" -ne 0 ]; then
+              conflicts=$(git diff --name-only --diff-filter=U | sort)
+              git merge --abort || true
+              echo "Merge conflict detected while merging ${upstream_tag}:"
+              printf '%s\n' "$conflicts"
+
+              if [ -n "$existing_issue" ]; then
+                echo "Open conflict issue #${existing_issue} already exists; skipping duplicate notification."
+              else
+                conflict_bullets=$(printf '%s\n' "$conflicts" | sed 's/^/- `/' | sed 's/$/`/')
+                cat > "$RUNNER_TEMP/conflict-issue.md" <<EOF
+          检测到上游正式版 **${upstream_tag}**（${upstream_url}），自动合并到 \`${TARGET_BRANCH}\` 时出现代码冲突，暂未触发云端 \`.ipa\` 构建。
+
+          ### 冲突文件
+          ${conflict_bullets}
+
+          ### 本地解决步骤
+          解决冲突并推送到你的 Fork 后，云端会自动构建并发布 \`${release_tag}\` 的无签名 \`.ipa\`，同时自动关闭本 Issue：
+
+          \`\`\`bash
+          git fetch origin --tags
+          git checkout ${TARGET_BRANCH}
+          git merge --no-ff ${upstream_tag}
+          # 解决上述冲突（保持 CFBundleDisplayName = ${CUSTOM_DISPLAY_NAME} 与 PRODUCT_BUNDLE_IDENTIFIER = ${CUSTOM_BUNDLE_ID}）
+          git commit -m "merge: 合并上游正式版 ${upstream_tag}"
+          git push fork ${TARGET_BRANCH}
+          \`\`\`
+          EOF
+                gh issue create \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --title "$issue_title" \
+                  --body-file "$RUNNER_TEMP/conflict-issue.md"
+                echo "Opened conflict notification issue for ${upstream_tag}."
+              fi
+
+              echo "build_needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            # Merge succeeded cleanly! Ensure dual-open iOS identity stays intact even if upstream touched Info.plist/pbxproj.
+            python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          display_name = os.environ["CUSTOM_DISPLAY_NAME"]
+          bundle_id = os.environ["CUSTOM_BUNDLE_ID"]
+
+          plist = Path("iosapp/Nodyssey/Info.plist")
+          plist_text = plist.read_text(encoding="utf-8")
+          plist_new = re.sub(
+              r"(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)",
+              rf"\g<1>{display_name}\g<2>",
+              plist_text,
+              count=1,
+          )
+          if plist_new != plist_text:
+              plist.write_text(plist_new, encoding="utf-8")
+
+          pbxproj = Path("iosapp/Nodyssey.xcodeproj/project.pbxproj")
+          pbx_text = pbxproj.read_text(encoding="utf-8")
+          pbx_new = re.sub(
+              r"(PRODUCT_BUNDLE_IDENTIFIER\s*=\s*)[^;]+(;)",
+              rf"\g<1>{bundle_id}\g<2>",
+              pbx_text,
+          )
+          if pbx_new != pbx_text:
+              pbxproj.write_text(pbx_new, encoding="utf-8")
+          PY
+
+            if ! git diff --quiet; then
+              git add iosapp/Nodyssey/Info.plist iosapp/Nodyssey.xcodeproj/project.pbxproj
+              git commit --amend --no-edit
+            fi
+
+            git push origin "HEAD:${TARGET_BRANCH}"
+            echo "Cleanly merged ${upstream_tag} and pushed to ${TARGET_BRANCH}."
+          fi
+
+          # 4. Prepare build metadata from gradle.properties.
+          version=$(sed -n 's/^nodyssey\.versionName=//p' gradle.properties | head -1)
+          version_code=$(sed -n 's/^nodyssey\.versionCode=//p' gradle.properties | head -1)
+          build_sha=$(git rev-parse HEAD)
+
+          echo "build_needed=true" >> "$GITHUB_OUTPUT"
+          echo "upstream_tag=${upstream_tag}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
+          echo "build_sha=${build_sha}" >> "$GITHUB_OUTPUT"
+
+  build-ios:
+    if: github.repository == 'JoeX0714/nodyssey' && needs.sync.outputs.build_needed == 'true'
+    needs: [sync]
+    runs-on: ${{ inputs.ios_package_runner || 'macos-15-intel' }}
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.sync.outputs.build_sha }}
+
+      - name: Select Xcode with iOS SDK 26+
+        shell: bash
+        run: |
+          set -euo pipefail
+          selected=""
+          for candidate in /Applications/Xcode_26.3.app/Contents/Developer /Applications/Xcode_2*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer; do
+            if [ -d "$candidate" ]; then
+              sdk_version=$(DEVELOPER_DIR="$candidate" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)
+              if [[ "$sdk_version" =~ ^([0-9]+)\. ]] && (( ${BASH_REMATCH[1]} >= 26 )); then
+                selected="$candidate"
+                echo "Selected Xcode at $selected (iphoneos SDK $sdk_version)"
+                break
+              fi
+            fi
+          done
+          if [ -z "$selected" ]; then
+            echo "::error::No Xcode with iOS SDK 26+ found on runner." >&2
+            ls -la /Applications/
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$selected" xcodebuild -version
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Cache the Kotlin/Native toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
+
+      - name: Cache the native network dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/ios-network/target
+          key: native-network-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ios-network/Cargo.lock', 'native/ios-network/rust-toolchain.toml') }}
+
+      - name: Prepare the pinned Rust toolchain
+        working-directory: native/ios-network
+        run: rustup show
+
+      - name: Build unsigned Release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(uname -m)" = "x86_64" ]; then
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx9g -XX:MaxMetaspaceSize=2g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          else
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          fi
+          echo "Using GRADLE_OPTS=$GRADLE_OPTS"
+          xcodebuild \
+            -project iosapp/Nodyssey.xcodeproj \
+            -scheme Nodyssey \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Nodyssey.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER="${CUSTOM_BUNDLE_ID}" \
+            MARKETING_VERSION="${{ needs.sync.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ needs.sync.outputs.version_code }}"
+
+      - name: Pack and verify unsigned .ipa
+        id: ipa
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="nodyssey-${{ needs.sync.outputs.upstream_tag }}-custom-ui.ipa"
+          app="$RUNNER_TEMP/Nodyssey.xcarchive/Products/Applications/Nodyssey.app"
+          test -d "$app"
+          python3 .github/scripts/native-network-notices.py "$app/NativeNetworkLicenses.txt"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = "${CUSTOM_DISPLAY_NAME}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = "${CUSTOM_BUNDLE_ID}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = "${{ needs.sync.outputs.version }}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = "${{ needs.sync.outputs.version_code }}"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          test "$(lipo -archs "$app/$executable")" = 'arm64'
+          python3 .github/scripts/check-ios-weak-imports.py "$app/$executable"
+          sdk_name=$(/usr/libexec/PlistBuddy -c 'Print DTSDKName' "$app/Info.plist")
+          [[ "$sdk_name" =~ ^iphoneos([0-9]+)\. ]]
+          (( ${BASH_REMATCH[1]} >= 26 ))
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$app" "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry "$name" Payload && unzip -t "$name" >/dev/null)
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$name" > "$name.sha256")
+          echo "path=$RUNNER_TEMP/$name" >> "$GITHUB_OUTPUT"
+          echo "checksum=$RUNNER_TEMP/$name.sha256" >> "$GITHUB_OUTPUT"
+          echo "sdk=$sdk_name" >> "$GITHUB_OUTPUT"
+          ls -lh "$RUNNER_TEMP/$name"
+
+      - name: Publish custom iOS Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release_tag="${{ needs.sync.outputs.release_tag }}"
+          upstream_tag="${{ needs.sync.outputs.upstream_tag }}"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          基于上游正式版 [${upstream_tag}](https://github.com/${UPSTREAM_REPO}/releases/tag/${upstream_tag}) 合并 \`${TARGET_BRANCH}\` 自动构建的双开定制 UI 版 iOS 无签名 \`.ipa\`。
+
+          - **应用名称**：\`${CUSTOM_DISPLAY_NAME}\`（可与原版 \`Nodyssey Air\` 双开共存）
+          - **Bundle ID**：\`${CUSTOM_BUNDLE_ID}\`
+          - **版本**：\`${{ needs.sync.outputs.version }} (${{ needs.sync.outputs.version_code }})\`
+          - **源码提交**：\`${{ needs.sync.outputs.build_sha }}\`
+          - **SDK / 架构**：\`${{ steps.ipa.outputs.sdk }}\` / \`arm64\`
+          - **签名状态**：未签名，请使用自签证书 / SideStore / AltStore / TrollStore 等签名后安装。
+          EOF
+
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$release_tag" --repo "$GITHUB_REPOSITORY" \
+              --title "Nodyssey Custom UI ${upstream_tag}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release upload "$release_tag" --repo "$GITHUB_REPOSITORY" \
+              "${{ steps.ipa.outputs.path }}" "${{ steps.ipa.outputs.checksum }}" --clobber
+          else
+            gh release create "$release_tag" --repo "$GITHUB_REPOSITORY" \
+              --target "${{ needs.sync.outputs.build_sha }}" \
+              --title "Nodyssey Custom UI ${upstream_tag}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "${{ steps.ipa.outputs.path }}" "${{ steps.ipa.outputs.checksum }}"
+          fi
+
+          # Close any open conflict issue for this version now that the build succeeded.
+          issue_num="${{ needs.sync.outputs.conflict_issue_number }}"
+          if [ -n "$issue_num" ]; then
+            gh issue close "$issue_num" --repo "$GITHUB_REPOSITORY" \
+              --comment "已成功构建并发布 \`${release_tag}\`：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${release_tag}"
+          fi
+
+      - name: Stop Gradle
+        if: always()
+        run: ./gradlew --stop || true
